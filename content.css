@@ -188,3 +188,41 @@ html[data-bili-hf-compact="3"] .bili-header .bili-header__bar .header-upload-ent
   min-width: 64px !important;
   padding: 0 6px !important;
 }
+
+/* --------------------------------------------------------------------------
+   4. 屏蔽首页与视频页广告（参照 BewlyCat，选择器属性名刻意避开 ads 关键字）
+   -------------------------------------------------------------------------- */
+/* 反广告拦截提示横幅 */
+html[data-bili-hf-hide-useless="1"] .adblock-tips {
+  display: none !important;
+}
+
+/* 首页：推荐流混入广告/推广卡片、楼层推广大卡、右下广告与桌面端提示 */
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .floor-single-card,
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .feed-card.bili-hf-blocked-card,
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .bili-feed-card.bili-hf-blocked-card,
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .bili-video-card.is-rcmd:not(.enable-no-interest),
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .ad-report,
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .brand-ad-list,
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .adcard,
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .desktop-download-tip {
+  display: none !important;
+}
+
+/* 首页推荐顶部卡片间距修正，避免隐藏卡片后行距错位 */
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .recommended-container_floor-aside .container > *:nth-of-type(n + 8) {
+  margin-top: 0px !important;
+  margin-bottom: 24px;
+}
+
+/* 视频播放页：侧栏横幅、游戏推广、直播推广与推荐区混入广告 */
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .ad-report,
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .brand-ad-list,
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .video-page-game-card-small,
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .pop-live-small-mode,
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .slide-ad-exp,
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .video-card-ad-small,
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .video-page-special-card-small,
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .video-page-card-small.bili-hf-blocked-card {
+  display: none !important;
+}

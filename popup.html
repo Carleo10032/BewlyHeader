@@ -25,27 +25,68 @@
       </header>
 
       <main id="options-list" class="options">
-        <label class="option-card" for="opt-hide-promo">
+        <div class="option-card" data-option-key="hidePromo">
+          <span class="drag-handle" aria-hidden="true" title="上下拖动可调整顺序">
+            <svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor">
+              <circle cx="2.5" cy="3" r="1.25" />
+              <circle cx="7.5" cy="3" r="1.25" />
+              <circle cx="2.5" cy="8" r="1.25" />
+              <circle cx="7.5" cy="8" r="1.25" />
+              <circle cx="2.5" cy="13" r="1.25" />
+              <circle cx="7.5" cy="13" r="1.25" />
+            </svg>
+          </span>
           <div class="option-info">
-            <span class="option-title">隐藏顶部推广入口</span>
+            <span id="title-hide-promo" class="option-title">隐藏顶部推广入口</span>
             <span class="option-desc">移除「热播中」「发布会」等运营位，释放顶栏空间</span>
           </div>
-          <span class="switch">
-            <input type="checkbox" id="opt-hide-promo" />
+          <label class="switch" for="opt-hide-promo">
+            <input type="checkbox" id="opt-hide-promo" aria-labelledby="title-hide-promo" />
             <span class="slider"></span>
-          </span>
-        </label>
+          </label>
+        </div>
 
-        <label class="option-card" for="opt-hide-download">
+        <div class="option-card" data-option-key="hideDownload">
+          <span class="drag-handle" aria-hidden="true" title="上下拖动可调整顺序">
+            <svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor">
+              <circle cx="2.5" cy="3" r="1.25" />
+              <circle cx="7.5" cy="3" r="1.25" />
+              <circle cx="2.5" cy="8" r="1.25" />
+              <circle cx="7.5" cy="8" r="1.25" />
+              <circle cx="2.5" cy="13" r="1.25" />
+              <circle cx="7.5" cy="13" r="1.25" />
+            </svg>
+          </span>
           <div class="option-info">
-            <span class="option-title">隐藏「下载客户端」</span>
+            <span id="title-hide-download" class="option-title">隐藏「下载客户端」</span>
             <span class="option-desc">进一步精简顶栏，留出更多空间</span>
           </div>
-          <span class="switch">
-            <input type="checkbox" id="opt-hide-download" />
+          <label class="switch" for="opt-hide-download">
+            <input type="checkbox" id="opt-hide-download" aria-labelledby="title-hide-download" />
             <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="option-card" data-option-key="hideUseless">
+          <span class="drag-handle" aria-hidden="true" title="上下拖动可调整顺序">
+            <svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor">
+              <circle cx="2.5" cy="3" r="1.25" />
+              <circle cx="7.5" cy="3" r="1.25" />
+              <circle cx="2.5" cy="8" r="1.25" />
+              <circle cx="7.5" cy="8" r="1.25" />
+              <circle cx="2.5" cy="13" r="1.25" />
+              <circle cx="7.5" cy="13" r="1.25" />
+            </svg>
           </span>
-        </label>
+          <div class="option-info">
+            <span id="title-hide-useless" class="option-title">屏蔽首页与视频页广告</span>
+            <span class="option-desc">隐藏首页推荐流、楼层推广及视频页侧栏/推荐区广告</span>
+          </div>
+          <label class="switch" for="opt-hide-useless">
+            <input type="checkbox" id="opt-hide-useless" aria-labelledby="title-hide-useless" />
+            <span class="slider"></span>
+          </label>
+        </div>
       </main>
     </div>
     <script src="popup.js"></script>

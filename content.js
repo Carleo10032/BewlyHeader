@@ -8,7 +8,32 @@
     enabled: true,
     hidePromo: true,
     hideDownload: false,
+    hideUseless: true,
   };
+
+  const BLOCKED_CARD_CLASS = "bili-hf-blocked-card";
+  const HOME_VIDEO_CARD_CLASS = "bili-video-card";
+  const HOME_SLOT_SELECTOR = ".feed-card, .bili-feed-card";
+  const HOME_USELESS_INNER_SELECTOR = [
+    ".bili-video-card.is-rcmd:not(.enable-no-interest)",
+    ".bili-video-card__info--ad",
+    ".bili-video-card__info--creative-ad",
+    'a[href*="cm.bilibili.com"]',
+  ].join(", ");
+  const VIDEO_SLOT_SELECTOR = ".video-page-card-small";
+  const VIDEO_USELESS_INNER_SELECTOR = [
+    ".bili-video-card__info--ad",
+    ".bili-video-card__info--creative-ad",
+    'a[href*="cm.bilibili.com"]',
+  ].join(", ");
+  const CARD_OBSERVER_OPTIONS = {
+    attributeFilter: ["class"],
+    attributeOldValue: true,
+    attributes: true,
+    childList: true,
+    subtree: true,
+  };
+  const MAX_PENDING_ROOTS = 100;
 
   const root = document.documentElement;
   let settings = { ...DEFAULT_SETTINGS };
@@ -22,15 +47,284 @@
   let barChildObserver = null;
   let barResizeObserver = null;
 
+  // 首页/视频页广告卡片外层槽位标记状态（参照 BewlyCat blockUselessFeedCards）
+  let cardBlockerMode = "";
+  let cardObserver = null;
+  let cardObserveRoot = null;
+  let cardFlushFrame = 0;
+  let cardFullScanPending = false;
+  const cardPendingRoots = new Set();
+
+  function stripLocalePathname(pathname) {
+    return (
+      pathname.replace(/^\/(?:zh-CN|zh-TW|zh-HK|zh-SG|en|ja|ko)(?=\/|$)/i, "") ||
+      "/"
+    );
+  }
+
+  function getPageType() {
+    const host = window.location.hostname;
+    if (host !== "www.bilibili.com" && host !== "bilibili.com") {
+      return "";
+    }
+    const path = stripLocalePathname(window.location.pathname);
+    if (path === "/" || path === "/index.html") {
+      return "home";
+    }
+    if (
+      path.startsWith("/video/") ||
+      path.startsWith("/list/") ||
+      path.startsWith("/medialist/play/") ||
+      path.startsWith("/bangumi/play/") ||
+      path.startsWith("/festival/")
+    ) {
+      return "video";
+    }
+    return "";
+  }
+
+  function getCardObserveRoot(mode) {
+    if (mode === "home") {
+      const firstFeedCard =
+        document.querySelector(".feed-card") ||
+        document.querySelector(".bili-feed-card");
+      return (
+        (firstFeedCard && firstFeedCard.parentElement) ||
+        document.body ||
+        document.documentElement
+      );
+    }
+    if (mode === "video") {
+      return (
+        document.querySelector(".recommend-list-v1") ||
+        document.querySelector(".rec-list") ||
+        document.querySelector("#reco_list") ||
+        document.body ||
+        document.documentElement
+      );
+    }
+    return document.body || document.documentElement;
+  }
+
+  function getCardSlot(element, mode) {
+    if (mode === "home") {
+      return element.closest(".feed-card") || element.closest(".bili-feed-card");
+    }
+    if (mode === "video") {
+      return element.closest(VIDEO_SLOT_SELECTOR);
+    }
+    return null;
+  }
+
+  function syncCardSlot(slot, mode) {
+    const innerSelector =
+      mode === "home" ? HOME_USELESS_INNER_SELECTOR : VIDEO_USELESS_INNER_SELECTOR;
+    const isBlocked = slot.querySelector(innerSelector) !== null;
+    slot.classList.toggle(BLOCKED_CARD_CLASS, isBlocked);
+  }
+
+  function scanCards(scanRoot, mode) {
+    if (!scanRoot || !mode) return;
+    const slotSelector = mode === "home" ? HOME_SLOT_SELECTOR : VIDEO_SLOT_SELECTOR;
+    const slots = new Set();
+
+    if (scanRoot instanceof Element) {
+      const closestSlot = getCardSlot(scanRoot, mode);
+      if (closestSlot) slots.add(closestSlot);
+    }
+
+    if (typeof scanRoot.querySelectorAll === "function") {
+      scanRoot.querySelectorAll(slotSelector).forEach((el) => {
+        const slot = getCardSlot(el, mode);
+        if (slot) slots.add(slot);
+      });
+    }
+
+    slots.forEach((slot) => syncCardSlot(slot, mode));
+  }
+
+  function ensureCardObserveRoot() {
+    if (!cardObserver || !cardBlockerMode) return;
+    const preferred = getCardObserveRoot(cardBlockerMode);
+    if (!preferred || (cardObserveRoot === preferred && cardObserveRoot.isConnected)) {
+      return;
+    }
+    try {
+      cardObserver.disconnect();
+      cardObserver.observe(preferred, CARD_OBSERVER_OPTIONS);
+      cardObserveRoot = preferred;
+    } catch (_) {
+      // Ignore observer bind errors
+    }
+  }
+
+  function deferCardFullScan() {
+    if (cardFlushFrame) {
+      window.cancelAnimationFrame(cardFlushFrame);
+      cardFlushFrame = 0;
+    }
+    cardPendingRoots.clear();
+    cardFullScanPending = true;
+  }
+
+  function flushCardPending() {
+    cardFlushFrame = 0;
+    if (!cardObserver || !cardBlockerMode) return;
+    if (document.visibilityState === "hidden") {
+      deferCardFullScan();
+      return;
+    }
+
+    if (cardFullScanPending) {
+      cardFullScanPending = false;
+      scanCards(document, cardBlockerMode);
+    } else {
+      for (const node of cardPendingRoots) {
+        if (node.isConnected) {
+          scanCards(node, cardBlockerMode);
+        }
+      }
+    }
+
+    cardPendingRoots.clear();
+    ensureCardObserveRoot();
+  }
+
+  function scheduleCardFlush() {
+    if (cardFlushFrame) return;
+    cardFlushFrame = window.requestAnimationFrame(flushCardPending);
+  }
+
+  function queueCardRoot(node) {
+    if (cardFullScanPending || !node || !node.isConnected) return;
+    if (cardPendingRoots.size >= MAX_PENDING_ROOTS) {
+      cardPendingRoots.clear();
+      cardFullScanPending = true;
+      return;
+    }
+    cardPendingRoots.add(node);
+  }
+
+  function handleCardVisibilityChange() {
+    if (document.visibilityState === "hidden") {
+      deferCardFullScan();
+    } else if (cardFullScanPending || cardPendingRoots.size > 0) {
+      scheduleCardFlush();
+    }
+  }
+
+  function stopCardBlocker() {
+    if (cardObserver) {
+      cardObserver.disconnect();
+      cardObserver = null;
+    }
+    cardObserveRoot = null;
+    cardBlockerMode = "";
+    document.removeEventListener("visibilitychange", handleCardVisibilityChange);
+    if (cardFlushFrame) {
+      window.cancelAnimationFrame(cardFlushFrame);
+      cardFlushFrame = 0;
+    }
+    cardPendingRoots.clear();
+    cardFullScanPending = false;
+
+    document.querySelectorAll(`.${BLOCKED_CARD_CLASS}`).forEach((el) => {
+      el.classList.remove(BLOCKED_CARD_CLASS);
+    });
+  }
+
+  function startCardBlocker(mode) {
+    if (typeof MutationObserver === "undefined") return;
+    if (cardObserver && cardBlockerMode === mode) {
+      ensureCardObserveRoot();
+      return;
+    }
+    if (cardObserver) {
+      stopCardBlocker();
+    }
+
+    cardBlockerMode = mode;
+    scanCards(document, mode);
+
+    cardObserver = new MutationObserver((mutations) => {
+      if (document.visibilityState === "hidden") {
+        deferCardFullScan();
+        return;
+      }
+
+      for (const mutation of mutations) {
+        if (mutation.type === "attributes") {
+          const target = mutation.target;
+          if (!(target instanceof Element)) continue;
+          if (cardBlockerMode === "home") {
+            const wasVideoCard =
+              typeof mutation.oldValue === "string" &&
+              mutation.oldValue.split(/\s+/).includes(HOME_VIDEO_CARD_CLASS);
+            if (target.classList.contains(HOME_VIDEO_CARD_CLASS) || wasVideoCard) {
+              queueCardRoot(target);
+            }
+          } else {
+            queueCardRoot(target);
+          }
+          continue;
+        }
+
+        if (mutation.removedNodes.length > 0 && mutation.target instanceof Element) {
+          queueCardRoot(mutation.target);
+        }
+
+        for (let i = 0; i < mutation.addedNodes.length; i++) {
+          const node = mutation.addedNodes[i];
+          if (node.nodeType === Node.ELEMENT_NODE) {
+            queueCardRoot(node);
+          }
+        }
+      }
+
+      if (cardFullScanPending || cardPendingRoots.size > 0) {
+        scheduleCardFlush();
+      }
+    });
+
+    cardObserveRoot = getCardObserveRoot(mode);
+    if (cardObserveRoot) {
+      cardObserver.observe(cardObserveRoot, CARD_OBSERVER_OPTIONS);
+    }
+    document.addEventListener("visibilitychange", handleCardVisibilityChange);
+  }
+
+  function syncUselessCardBlocker(pageType) {
+    const active = settings.enabled !== false && settings.hideUseless !== false;
+    if (active && (pageType === "home" || pageType === "video")) {
+      startCardBlocker(pageType);
+    } else {
+      stopCardBlocker();
+    }
+  }
+
   function applySettingsToDom() {
     const active = settings.enabled !== false;
+    const pageType = getPageType();
+
+    if (pageType) {
+      root.setAttribute("data-bili-hf-page", pageType);
+    } else {
+      root.removeAttribute("data-bili-hf-page");
+    }
+
     root.setAttribute("data-bili-hf-hide-promo", active && settings.hidePromo ? "1" : "0");
     root.setAttribute("data-bili-hf-smart-fit", active ? "1" : "0");
     root.setAttribute("data-bili-hf-hide-download", active && settings.hideDownload ? "1" : "0");
+    root.setAttribute(
+      "data-bili-hf-hide-useless",
+      active && settings.hideUseless !== false ? "1" : "0"
+    );
 
     if (!active) {
       setCompactLevel(0);
     }
+
+    syncUselessCardBlocker(pageType);
   }
 
   function setCompactLevel(level) {
@@ -308,9 +602,50 @@
     { passive: true }
   );
   window.addEventListener("resize", scheduleEvaluate, { passive: true });
-  window.addEventListener("load", scheduleEvaluate, { passive: true });
+  window.addEventListener(
+    "load",
+    () => {
+      scheduleEvaluate();
+      if (cardBlockerMode) {
+        cardFullScanPending = true;
+        scheduleCardFlush();
+      }
+    },
+    { passive: true }
+  );
+  if (document.readyState === "loading") {
+    document.addEventListener(
+      "DOMContentLoaded",
+      () => {
+        if (cardBlockerMode) {
+          cardFullScanPending = true;
+          scheduleCardFlush();
+        }
+      },
+      { once: true }
+    );
+  }
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(scheduleEvaluate).catch(() => {});
+  }
+
+  function handleRouteChange() {
+    applySettingsToDom();
+    if (cardBlockerMode) {
+      cardFullScanPending = true;
+      scheduleCardFlush();
+    }
+    scheduleEvaluate();
+  }
+
+  window.addEventListener("popstate", handleRouteChange);
+  window.addEventListener("hashchange", handleRouteChange);
+  if (
+    typeof window.navigation !== "undefined" &&
+    window.navigation &&
+    typeof window.navigation.addEventListener === "function"
+  ) {
+    window.navigation.addEventListener("currententrychange", handleRouteChange);
   }
 
   watchForHeaderMount();
