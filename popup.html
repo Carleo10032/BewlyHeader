@@ -87,6 +87,31 @@
             <span class="slider"></span>
           </label>
         </div>
+
+        <div class="option-card" data-option-key="hideFixedChannel">
+          <span class="drag-handle" aria-hidden="true" title="上下拖动可调整顺序">
+            <svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor">
+              <circle cx="2.5" cy="3" r="1.25" />
+              <circle cx="7.5" cy="3" r="1.25" />
+              <circle cx="2.5" cy="8" r="1.25" />
+              <circle cx="7.5" cy="8" r="1.25" />
+              <circle cx="2.5" cy="13" r="1.25" />
+              <circle cx="7.5" cy="13" r="1.25" />
+            </svg>
+          </span>
+          <div class="option-info">
+            <span id="title-hide-fixed-channel" class="option-title">隐藏首页吸顶分区栏</span>
+            <span class="option-desc">下滑时仅保留最顶栏，不展开下方二级分区栏</span>
+          </div>
+          <label class="switch" for="opt-hide-fixed-channel">
+            <input
+              type="checkbox"
+              id="opt-hide-fixed-channel"
+              aria-labelledby="title-hide-fixed-channel"
+            />
+            <span class="slider"></span>
+          </label>
+        </div>
       </main>
     </div>
     <script src="popup.js"></script>

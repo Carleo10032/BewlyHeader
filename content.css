@@ -3,8 +3,8 @@
    ========================================================================== */
 
 /* 测量期间临时禁用过渡动画，防止抖动 */
-html[data-bili-hf-measuring="1"] .bili-header,
-html[data-bili-hf-measuring="1"] .bili-header * {
+html[data-bili-hf-measuring="1"] .bili-header:not(.bili-hf-ghost-header),
+html[data-bili-hf-measuring="1"] .bili-header:not(.bili-hf-ghost-header) * {
   transition: none !important;
 }
 
@@ -225,4 +225,94 @@ html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .video-card-ad-sm
 html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .video-page-special-card-small,
 html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .video-page-card-small.bili-hf-blocked-card {
   display: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   5. 首页顶栏与吸顶分区栏展开/收起平滑过渡动画
+   -------------------------------------------------------------------------- */
+/* 顶栏展开：加快 B 站原生 biliHeaderSlideDown（原 0.3s linear -> 0.16s ease-out） */
+html[data-bili-hf-smart-fit="1"][data-bili-hf-page="home"] .bili-header.bili-header--slide-down:not(.bili-hf-ghost-header) .bili-header__bar {
+  animation-duration: 0.16s !important;
+  animation-timing-function: ease-out !important;
+}
+
+/* 顶栏收起：用白色顶栏快照层平滑淡出（opacity 1 -> 0），避免文字/图标变色闪烁 */
+.bili-hf-ghost-header {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  max-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: visible !important;
+  pointer-events: none !important;
+  user-select: none !important;
+  z-index: 1003 !important;
+}
+
+.bili-hf-ghost-header .bili-header__bar {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  animation: none !important;
+  pointer-events: none !important;
+  opacity: 1;
+  transition: opacity 0.18s ease-out !important;
+}
+
+.bili-hf-ghost-header.is-fading .bili-header__bar {
+  opacity: 0 !important;
+}
+
+/* 吸顶分区栏：接管 v-show 的 display: none 切换，展开与收起均使用淡入淡出 + 微位移过渡 */
+html[data-bili-hf-smart-fit="1"][data-bili-hf-page="home"] .bili-feed4 > .header-channel {
+  display: flex !important;
+  animation: none !important;
+  opacity: 1;
+  transform: translateY(0);
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s ease,
+    visibility 0s linear 0s;
+}
+
+html[data-bili-hf-smart-fit="1"][data-bili-hf-page="home"] .bili-feed4 > .header-channel[style*="display: none"],
+html[data-bili-hf-smart-fit="1"][data-bili-hf-page="home"] .bili-feed4 > .header-channel[style*="display:none"] {
+  opacity: 0 !important;
+  transform: translateY(-6px);
+  visibility: hidden;
+  pointer-events: none !important;
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s ease,
+    visibility 0s linear 0.22s;
+}
+
+/* 可选：彻底隐藏首页下滑后展开的吸顶二级分区栏，仅保留最顶栏 */
+html[data-bili-hf-hide-fixed-channel="1"][data-bili-hf-page="home"] .bili-feed4 > .header-channel,
+html[data-bili-hf-hide-fixed-channel="1"][data-bili-hf-page="home"] .bili-feed4 > .header-channel[style*="display: none"],
+html[data-bili-hf-hide-fixed-channel="1"][data-bili-hf-page="home"] .bili-feed4 > .header-channel[style*="display:none"] {
+  display: none !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bili-hf-ghost-header {
+    display: none !important;
+  }
+
+  html[data-bili-hf-smart-fit="1"][data-bili-hf-page="home"] .bili-feed4 > .header-channel,
+  html[data-bili-hf-smart-fit="1"][data-bili-hf-page="home"] .bili-feed4 > .header-channel[style*="display: none"],
+  html[data-bili-hf-smart-fit="1"][data-bili-hf-page="home"] .bili-feed4 > .header-channel[style*="display:none"] {
+    transition: none !important;
+  }
 }

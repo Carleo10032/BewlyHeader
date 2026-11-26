@@ -8,6 +8,7 @@
     hidePromo: document.getElementById("opt-hide-promo"),
     hideDownload: document.getElementById("opt-hide-download"),
     hideUseless: document.getElementById("opt-hide-useless"),
+    hideFixedChannel: document.getElementById("opt-hide-fixed-channel"),
   };
 
   function getCardElements() {
@@ -21,6 +22,7 @@
     hidePromo: true,
     hideDownload: false,
     hideUseless: true,
+    hideFixedChannel: false,
     optionOrder: DEFAULT_ORDER,
   };
 
@@ -75,6 +77,7 @@
     els.hidePromo.checked = !!cfg.hidePromo;
     els.hideDownload.checked = !!cfg.hideDownload;
     els.hideUseless.checked = cfg.hideUseless !== false;
+    els.hideFixedChannel.checked = !!cfg.hideFixedChannel;
     renderEnabledState(cfg.enabled !== false);
   });
 
@@ -94,6 +97,10 @@
 
   els.hideUseless.addEventListener("change", (e) => {
     chrome.storage.sync.set({ hideUseless: e.target.checked });
+  });
+
+  els.hideFixedChannel.addEventListener("change", (e) => {
+    chrome.storage.sync.set({ hideFixedChannel: e.target.checked });
   });
 
   // 平滑拖拽排序（Pointer Events + FLIP，避开开关区域）

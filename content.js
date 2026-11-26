@@ -9,6 +9,7 @@
     hidePromo: true,
     hideDownload: false,
     hideUseless: true,
+    hideFixedChannel: false,
   };
 
   const BLOCKED_CARD_CLASS = "bili-hf-blocked-card";
@@ -46,6 +47,14 @@
   let headerAttrObserver = null;
   let barChildObserver = null;
   let barResizeObserver = null;
+
+  // 首页顶栏收起平滑淡出快照状态（避免透明/白底切换时文字与图标颜色闪烁）
+  const GHOST_HEADER_CLASS = "bili-hf-ghost-header";
+  let cachedSlideDownBar = null;
+  let captureSnapshotRafId = 0;
+  let activeGhostHeader = null;
+  let activeGhostTimer = 0;
+  let prevHeaderSlideDown = false;
 
   // 首页/视频页广告卡片外层槽位标记状态（参照 BewlyCat blockUselessFeedCards）
   let cardBlockerMode = "";
@@ -319,9 +328,14 @@
       "data-bili-hf-hide-useless",
       active && settings.hideUseless !== false ? "1" : "0"
     );
+    root.setAttribute(
+      "data-bili-hf-hide-fixed-channel",
+      active && settings.hideFixedChannel ? "1" : "0"
+    );
 
     if (!active) {
       setCompactLevel(0);
+      removeGhostHeader();
     }
 
     syncUselessCardBlocker(pageType);
@@ -337,11 +351,127 @@
   }
 
   function getHeaderElements() {
-    const header = document.querySelector(".bili-header");
+    const header = document.querySelector(`.bili-header:not(.${GHOST_HEADER_CLASS})`);
     const bar =
-      document.querySelector(".bili-header .bili-header__bar") ||
+      document.querySelector(`.bili-header:not(.${GHOST_HEADER_CLASS}) .bili-header__bar`) ||
       document.querySelector(".bili-header__menu");
     return { header, bar };
+  }
+
+  function prefersReducedMotion() {
+    return (
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+  }
+
+  function removeGhostHeader() {
+    if (activeGhostTimer) {
+      window.clearTimeout(activeGhostTimer);
+      activeGhostTimer = 0;
+    }
+    if (activeGhostHeader) {
+      activeGhostHeader.remove();
+      activeGhostHeader = null;
+    }
+  }
+
+  function cancelSnapshotCapture() {
+    if (captureSnapshotRafId) {
+      window.cancelAnimationFrame(captureSnapshotRafId);
+      captureSnapshotRafId = 0;
+    }
+  }
+
+  function scheduleSlideDownSnapshot(header, bar) {
+    cancelSnapshotCapture();
+    if (
+      settings.enabled === false ||
+      getPageType() !== "home" ||
+      !header ||
+      !bar ||
+      !header.classList.contains("bili-header--slide-down")
+    ) {
+      return;
+    }
+    captureSnapshotRafId = window.requestAnimationFrame(() => {
+      captureSnapshotRafId = 0;
+      if (
+        !header.isConnected ||
+        !bar.isConnected ||
+        !header.classList.contains("bili-header--slide-down")
+      ) {
+        return;
+      }
+      const clone = bar.cloneNode(true);
+      clone.querySelectorAll(".v-popover, iframe, script").forEach((el) => el.remove());
+      cachedSlideDownBar = clone;
+    });
+  }
+
+  function playHeaderRetractGhost(header, bar) {
+    removeGhostHeader();
+    cancelSnapshotCapture();
+    if (
+      settings.enabled === false ||
+      getPageType() !== "home" ||
+      prefersReducedMotion() ||
+      !header ||
+      !header.isConnected ||
+      !cachedSlideDownBar
+    ) {
+      return;
+    }
+
+    const barClone = cachedSlideDownBar.cloneNode(true);
+    if (bar) {
+      const realInput = bar.querySelector(".nav-search-input");
+      const ghostInput = barClone.querySelector(".nav-search-input");
+      if (realInput && ghostInput) {
+        ghostInput.value = realInput.value;
+      }
+    }
+
+    const ghost = document.createElement("div");
+    ghost.className = `bili-header bili-header--large bili-header--slide-down ${GHOST_HEADER_CLASS}`;
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.appendChild(barClone);
+
+    header.insertAdjacentElement("afterend", ghost);
+    activeGhostHeader = ghost;
+
+    // 强制重排以确保从 opacity: 1 开始平滑过渡到 0
+    void barClone.offsetHeight;
+    ghost.classList.add("is-fading");
+
+    const cleanup = () => {
+      if (activeGhostHeader === ghost) {
+        removeGhostHeader();
+      }
+    };
+    barClone.addEventListener(
+      "transitionend",
+      (ev) => {
+        if (ev.target === barClone && ev.propertyName === "opacity") {
+          cleanup();
+        }
+      },
+      { once: true }
+    );
+    activeGhostTimer = window.setTimeout(cleanup, 240);
+  }
+
+  function handleHeaderSlideDownChange(header, bar) {
+    const isNowSlideDown = !!(header && header.classList.contains("bili-header--slide-down"));
+    if (isNowSlideDown === prevHeaderSlideDown) return;
+    prevHeaderSlideDown = isNowSlideDown;
+
+    if (isNowSlideDown) {
+      removeGhostHeader();
+      scheduleSlideDownSnapshot(header, bar);
+    } else {
+      playHeaderRetractGhost(header, bar);
+    }
   }
 
   function markDownloadEntries(bar) {
@@ -455,7 +585,12 @@
     boundBar = bar;
 
     if (header) {
+      prevHeaderSlideDown = header.classList.contains("bili-header--slide-down");
+      if (prevHeaderSlideDown && bar) {
+        scheduleSlideDownSnapshot(header, bar);
+      }
       headerAttrObserver = new MutationObserver(() => {
+        handleHeaderSlideDownChange(header, bar);
         if (!isMeasuring) scheduleEvaluate();
       });
       headerAttrObserver.observe(header, {
@@ -530,7 +665,7 @@
 
   function countPromoEntries() {
     const bar =
-      document.querySelector(".bili-header .bili-header__bar") ||
+      document.querySelector(`.bili-header:not(.${GHOST_HEADER_CLASS}) .bili-header__bar`) ||
       document.querySelector(".bili-header__menu");
     if (!bar) return 0;
     const set = new Set();
@@ -630,6 +765,9 @@
   }
 
   function handleRouteChange() {
+    removeGhostHeader();
+    cancelSnapshotCapture();
+    cachedSlideDownBar = null;
     applySettingsToDom();
     if (cardBlockerMode) {
       cardFullScanPending = true;
