@@ -383,6 +383,56 @@
     }
   }
 
+  function createSlideDownSnapshot(bar) {
+    const clone = bar.cloneNode(true);
+    const realImgs = bar.querySelectorAll("img");
+    const cloneImgs = clone.querySelectorAll("img");
+    const resolvedSrcs = new Map();
+
+    for (let i = 0; i < cloneImgs.length; i++) {
+      const realImg = realImgs[i];
+      const src =
+        (realImg && (realImg.currentSrc || realImg.getAttribute("src"))) ||
+        cloneImgs[i].getAttribute("src") ||
+        "";
+      if (src) {
+        resolvedSrcs.set(cloneImgs[i], src);
+      }
+    }
+
+    clone
+      .querySelectorAll(".v-popover, iframe, script, .header-entry-avatar")
+      .forEach((el) => el.remove());
+
+    clone.querySelectorAll(".header-avatar-wrap--container").forEach((el) => {
+      el.classList.remove("mini-avatar--small", "mini-avatar--large");
+      el.classList.add("mini-avatar--init");
+    });
+
+    // 消除克隆 <img> 的 loading="lazy"、<picture> source 重选与异步解码空白帧
+    clone.querySelectorAll("img").forEach((img) => {
+      const src = resolvedSrcs.get(img);
+      const parent = img.parentElement;
+      if (parent && parent.tagName === "PICTURE" && src) {
+        parent.querySelectorAll("source").forEach((s) => s.remove());
+      }
+      if (src) {
+        img.setAttribute("src", src);
+      }
+      img.removeAttribute("srcset");
+      img.removeAttribute("loading");
+      img.removeAttribute("onload");
+      img.removeAttribute("onerror");
+      img.loading = "eager";
+      img.decoding = "sync";
+      if (typeof img.decode === "function") {
+        img.decode().catch(() => {});
+      }
+    });
+
+    return clone;
+  }
+
   function scheduleSlideDownSnapshot(header, bar) {
     cancelSnapshotCapture();
     if (
@@ -403,9 +453,7 @@
       ) {
         return;
       }
-      const clone = bar.cloneNode(true);
-      clone.querySelectorAll(".v-popover, iframe, script").forEach((el) => el.remove());
-      cachedSlideDownBar = clone;
+      cachedSlideDownBar = createSlideDownSnapshot(bar);
     });
   }
 
@@ -423,10 +471,11 @@
       return;
     }
 
-    const barClone = cachedSlideDownBar.cloneNode(true);
+    // 直接复用已预解码的快照节点，避免重复 cloneNode 导致头像 <img> 重新解码闪烁
+    const barSnapshot = cachedSlideDownBar;
     if (bar) {
       const realInput = bar.querySelector(".nav-search-input");
-      const ghostInput = barClone.querySelector(".nav-search-input");
+      const ghostInput = barSnapshot.querySelector(".nav-search-input");
       if (realInput && ghostInput) {
         ghostInput.value = realInput.value;
       }
@@ -435,13 +484,13 @@
     const ghost = document.createElement("div");
     ghost.className = `bili-header bili-header--large bili-header--slide-down ${GHOST_HEADER_CLASS}`;
     ghost.setAttribute("aria-hidden", "true");
-    ghost.appendChild(barClone);
+    ghost.appendChild(barSnapshot);
 
     header.insertAdjacentElement("afterend", ghost);
     activeGhostHeader = ghost;
 
     // 强制重排以确保从 opacity: 1 开始平滑过渡到 0
-    void barClone.offsetHeight;
+    void barSnapshot.offsetHeight;
     ghost.classList.add("is-fading");
 
     const cleanup = () => {
@@ -449,15 +498,11 @@
         removeGhostHeader();
       }
     };
-    barClone.addEventListener(
-      "transitionend",
-      (ev) => {
-        if (ev.target === barClone && ev.propertyName === "opacity") {
-          cleanup();
-        }
-      },
-      { once: true }
-    );
+    ghost.addEventListener("transitionend", (ev) => {
+      if (ev.target === barSnapshot && ev.propertyName === "opacity") {
+        cleanup();
+      }
+    });
     activeGhostTimer = window.setTimeout(cleanup, 240);
   }
 

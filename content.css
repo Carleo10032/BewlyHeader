@@ -264,6 +264,14 @@ html[data-bili-hf-smart-fit="1"][data-bili-hf-page="home"] .bili-header.bili-hea
   transition: opacity 0.18s ease-out !important;
 }
 
+/* 禁止快照层内后代元素（如用户头像 .header-entry-mini）在重新挂载 DOM 时重播原生关键帧动画 */
+.bili-hf-ghost-header .bili-header__bar *,
+.bili-hf-ghost-header .bili-header__bar *::before,
+.bili-hf-ghost-header .bili-header__bar *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
 .bili-hf-ghost-header.is-fading .bili-header__bar {
   opacity: 0 !important;
 }
