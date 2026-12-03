@@ -8,6 +8,7 @@
     enabled: true,
     hidePromo: true,
     hideDownload: false,
+    hideRightText: false,
     hideUseless: true,
     hideFixedChannel: false,
   };
@@ -324,6 +325,10 @@
     root.setAttribute("data-bili-hf-hide-promo", active && settings.hidePromo ? "1" : "0");
     root.setAttribute("data-bili-hf-smart-fit", active ? "1" : "0");
     root.setAttribute("data-bili-hf-hide-download", active && settings.hideDownload ? "1" : "0");
+    root.setAttribute(
+      "data-bili-hf-hide-right-text",
+      active && settings.hideRightText ? "1" : "0"
+    );
     root.setAttribute(
       "data-bili-hf-hide-useless",
       active && settings.hideUseless !== false ? "1" : "0"

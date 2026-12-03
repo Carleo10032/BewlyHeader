@@ -7,6 +7,7 @@
     optionsList: document.getElementById("options-list"),
     hidePromo: document.getElementById("opt-hide-promo"),
     hideDownload: document.getElementById("opt-hide-download"),
+    hideRightText: document.getElementById("opt-hide-right-text"),
     hideUseless: document.getElementById("opt-hide-useless"),
     hideFixedChannel: document.getElementById("opt-hide-fixed-channel"),
   };
@@ -21,6 +22,7 @@
     enabled: true,
     hidePromo: true,
     hideDownload: false,
+    hideRightText: false,
     hideUseless: true,
     hideFixedChannel: false,
     optionOrder: DEFAULT_ORDER,
@@ -76,6 +78,7 @@
     applyOrderToDom(cfg.optionOrder);
     els.hidePromo.checked = !!cfg.hidePromo;
     els.hideDownload.checked = !!cfg.hideDownload;
+    els.hideRightText.checked = !!cfg.hideRightText;
     els.hideUseless.checked = cfg.hideUseless !== false;
     els.hideFixedChannel.checked = !!cfg.hideFixedChannel;
     renderEnabledState(cfg.enabled !== false);
@@ -93,6 +96,10 @@
 
   els.hideDownload.addEventListener("change", (e) => {
     chrome.storage.sync.set({ hideDownload: e.target.checked });
+  });
+
+  els.hideRightText.addEventListener("change", (e) => {
+    chrome.storage.sync.set({ hideRightText: e.target.checked });
   });
 
   els.hideUseless.addEventListener("change", (e) => {

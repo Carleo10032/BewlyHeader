@@ -33,6 +33,44 @@ html[data-bili-hf-hide-download="1"] .bili-header .left-entry .download-entry {
 }
 
 /* --------------------------------------------------------------------------
+   2.5 可选：隐藏顶栏右侧图标文字（大会员、消息、动态、收藏、历史、创作中心仅保留图标）
+   -------------------------------------------------------------------------- */
+html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap) .right-entry__item-trigger .trigger-text,
+html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry-outside .right-entry-text {
+  display: none !important;
+}
+
+html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap) .right-entry__item-trigger .trigger-icon,
+html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry-outside .right-entry-icon {
+  margin-bottom: 0 !important;
+}
+
+html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap),
+html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry-item:not(.right-entry-item--upload):not(.header-avatar-wrap):not(:has(.header-upload-entry)) {
+  min-width: 28px !important;
+  margin-right: 8px !important;
+}
+
+html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap):last-child,
+html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry-item:not(.right-entry-item--upload):not(.header-avatar-wrap):not(:has(.header-upload-entry)):last-child {
+  margin-right: 0 !important;
+}
+
+html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry-outside {
+  min-width: 28px !important;
+  margin-right: 8px !important;
+}
+
+html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry-item > .right-entry-outside {
+  margin-right: 0 !important;
+}
+
+html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry__item.right-upload-entry,
+html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .header-upload-entry {
+  margin-left: 8px !important;
+}
+
+/* --------------------------------------------------------------------------
    3. 智能防遮挡布局自适应：基础安全边界
    -------------------------------------------------------------------------- */
 html[data-bili-hf-smart-fit="1"] .bili-header .bili-header__bar {
@@ -76,12 +114,12 @@ html[data-bili-hf-compact="1"] .bili-header .bili-header__bar .center-search-con
   min-width: 145px !important;
 }
 
-html[data-bili-hf-compact="1"] .bili-header .bili-header__bar .right-entry.is-zh .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap) {
+html[data-bili-hf-compact="1"]:not([data-bili-hf-hide-right-text="1"]) .bili-header .bili-header__bar .right-entry.is-zh .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap) {
   min-width: 42px !important;
   margin-right: 2px !important;
 }
 
-html[data-bili-hf-compact="1"] .bili-header .bili-header__bar .right-entry .right-entry-outside {
+html[data-bili-hf-compact="1"]:not([data-bili-hf-hide-right-text="1"]) .bili-header .bili-header__bar .right-entry .right-entry-outside {
   min-width: 42px !important;
   margin-right: 2px !important;
 }
@@ -140,12 +178,12 @@ html[data-bili-hf-compact="3"] .bili-header .bili-header__bar .right-entry .head
   width: 42px !important;
 }
 
-html[data-bili-hf-compact="2"] .bili-header .bili-header__bar .right-entry.is-zh .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap) {
+html[data-bili-hf-compact="2"]:not([data-bili-hf-hide-right-text="1"]) .bili-header .bili-header__bar .right-entry.is-zh .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap) {
   min-width: 34px !important;
   margin-right: 2px !important;
 }
 
-html[data-bili-hf-compact="2"] .bili-header .bili-header__bar .right-entry .right-entry-outside {
+html[data-bili-hf-compact="2"]:not([data-bili-hf-hide-right-text="1"]) .bili-header .bili-header__bar .right-entry .right-entry-outside {
   min-width: 34px !important;
   margin-right: 2px !important;
 }
@@ -173,14 +211,24 @@ html[data-bili-hf-compact="3"] .bili-header .bili-header__bar .left-entry .left-
   display: none !important;
 }
 
-html[data-bili-hf-compact="3"] .bili-header .bili-header__bar .right-entry.is-zh .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap) {
+html[data-bili-hf-compact="3"] .bili-header .bili-header__bar .right-entry.is-zh .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap),
+html[data-bili-hf-compact="3"] .bili-header .bili-header__bar .right-entry .right-entry-outside {
   min-width: 26px !important;
   margin-right: 5px !important;
+}
+
+html[data-bili-hf-compact="3"] .bili-header .bili-header__bar .right-entry .right-entry-item > .right-entry-outside {
+  margin-right: 0 !important;
 }
 
 html[data-bili-hf-compact="3"] .bili-header .bili-header__bar .right-entry.is-zh .right-entry__item:not(.right-upload-entry) .right-entry__item-trigger .trigger-text,
 html[data-bili-hf-compact="3"] .bili-header .bili-header__bar .right-entry .right-entry-outside .right-entry-text {
   display: none !important;
+}
+
+html[data-bili-hf-compact="3"] .bili-header .bili-header__bar .right-entry.is-zh .right-entry__item:not(.right-upload-entry) .right-entry__item-trigger .trigger-icon,
+html[data-bili-hf-compact="3"] .bili-header .bili-header__bar .right-entry .right-entry-outside .right-entry-icon {
+  margin-bottom: 0 !important;
 }
 
 html[data-bili-hf-compact="3"] .bili-header .bili-header__bar .upload-entry .upload-entry__trigger,
@@ -209,10 +257,9 @@ html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .desktop-download-
   display: none !important;
 }
 
-/* 首页推荐顶部卡片间距修正，避免隐藏卡片后行距错位 */
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .recommended-container_floor-aside .container > *:nth-of-type(n + 8) {
+/* 首页推荐卡片间距修正：屏蔽广告/推广卡片后 DOM 序号与网格行号不再对应，统一清除原生 nth-of-type 顶部外边距以防 4 列/5 列布局行内错位 */
+html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .recommended-container_floor-aside .container > * {
   margin-top: 0px !important;
-  margin-bottom: 24px;
 }
 
 /* 视频播放页：侧栏横幅、游戏推广、直播推广与推荐区混入广告 */
