@@ -13,34 +13,13 @@
     hideFixedChannel: false,
   };
 
-  const BLOCKED_CARD_CLASS = "bili-hf-blocked-card";
-  const HOME_VIDEO_CARD_CLASS = "bili-video-card";
-  const HOME_SLOT_SELECTOR = ".feed-card, .bili-feed-card";
-  const HOME_USELESS_INNER_SELECTOR = [
-    ".bili-video-card.is-rcmd:not(.enable-no-interest)",
-    ".bili-video-card__info--ad",
-    ".bili-video-card__info--creative-ad",
-    'a[href*="cm.bilibili.com"]',
-  ].join(", ");
-  const VIDEO_SLOT_SELECTOR = ".video-page-card-small";
-  const VIDEO_USELESS_INNER_SELECTOR = [
-    ".bili-video-card__info--ad",
-    ".bili-video-card__info--creative-ad",
-    'a[href*="cm.bilibili.com"]',
-  ].join(", ");
-  const CARD_OBSERVER_OPTIONS = {
-    attributeFilter: ["class"],
-    attributes: true,
-    childList: true,
-    subtree: true,
-  };
-  const BROAD_CARD_OBSERVER_OPTIONS = {
-    childList: true,
-    subtree: true,
-  };
-  const MAX_PENDING_ROOTS = 100;
   const SNAPSHOT_SKIP_SELECTOR =
     ".v-popover, .v-popover-content, .search-panel, iframe, script, .header-entry-avatar";
+  const HEADER_BAR_SELECTOR = ".bili-header__bar, .bili-header__menu";
+  const MAX_COMPACT_CACHE_SIZE = 64;
+  const HEADER_MOUNT_TIMEOUT_MS = 6000;
+  const RESIZE_RELAX_DEBOUNCE_MS = 120;
+  const RESIZE_LARGE_DELTA_PX = 80;
 
   const root = document.documentElement;
   let settings = { ...DEFAULT_SETTINGS };
@@ -49,6 +28,7 @@
   let evalRafId = 0;
   let pendingFullProbe = false;
   let relaxTimerId = 0;
+  let resizeRelaxTimerId = 0;
   let headerEntriesDirty = true;
   let lastObservedViewportWidth = 0;
   let boundHeader = null;
@@ -56,6 +36,10 @@
   let headerAttrObserver = null;
   let entryObserver = null;
   let entryObserverBroad = false;
+  let bodyObserver = null;
+  let bodyObserverStopTimerId = 0;
+  let bodyObserverLoadBound = false;
+  let bodyObserverDomReadyBound = false;
   const compactLevelCache = new Map();
 
   // 首页顶栏收起平滑淡出快照状态（避免透明/白底切换时文字与图标颜色闪烁）
@@ -69,15 +53,6 @@
   let ghostFadeRaf1 = 0;
   let ghostFadeRaf2 = 0;
   let prevHeaderSlideDown = false;
-
-  // 首页/视频页广告卡片外层槽位标记状态（参照 BewlyCat blockUselessFeedCards）
-  let cardBlockerMode = "";
-  let cardObserver = null;
-  let cardObserveRoot = null;
-  let cardObserveBroad = false;
-  let cardFlushFrame = 0;
-  let cardFullScanPending = false;
-  const cardPendingRoots = new Set();
 
   function stripLocalePathname(pathname) {
     return (
@@ -107,245 +82,15 @@
     return "";
   }
 
-  function getPreferredCardObserveRoot(mode) {
-    if (mode === "home") {
-      const container = document.querySelector(
-        ".recommended-container_floor-aside .container"
-      );
-      if (container) return container;
-      const firstFeedCard =
-        document.querySelector(".feed-card") ||
-        document.querySelector(".bili-feed-card");
-      return (firstFeedCard && firstFeedCard.parentElement) || null;
-    }
-    if (mode === "video") {
-      return (
-        document.querySelector(".recommend-list-v1") ||
-        document.querySelector(".rec-list") ||
-        document.querySelector("#reco_list") ||
-        null
-      );
-    }
-    return null;
-  }
-
-  function getCardSlot(element, mode) {
-    if (mode === "home") {
-      return element.closest(".feed-card") || element.closest(".bili-feed-card");
-    }
-    if (mode === "video") {
-      return element.closest(VIDEO_SLOT_SELECTOR);
-    }
-    return null;
-  }
-
-  function syncCardSlot(slot, mode) {
-    const innerSelector =
-      mode === "home" ? HOME_USELESS_INNER_SELECTOR : VIDEO_USELESS_INNER_SELECTOR;
-    const isBlocked = slot.querySelector(innerSelector) !== null;
-    const wasBlocked = slot.classList.contains(BLOCKED_CARD_CLASS);
-    if (isBlocked !== wasBlocked) {
-      slot.classList.toggle(BLOCKED_CARD_CLASS, isBlocked);
-    }
-  }
-
-  function scanCards(scanRoot, mode) {
-    if (!scanRoot || !mode) return;
-
-    // 单卡片槽位 O(1) 快速路径：命中具体卡片后直接同步，不再对其子树执行 querySelectorAll
-    if (scanRoot instanceof Element) {
-      const closestSlot = getCardSlot(scanRoot, mode);
-      if (closestSlot) {
-        syncCardSlot(closestSlot, mode);
-        return;
-      }
-    }
-
-    if (typeof scanRoot.querySelectorAll !== "function") return;
-    const slotSelector = mode === "home" ? HOME_SLOT_SELECTOR : VIDEO_SLOT_SELECTOR;
-    const slots = scanRoot.querySelectorAll(slotSelector);
-    for (let i = 0; i < slots.length; i++) {
-      syncCardSlot(slots[i], mode);
-    }
-  }
-
-  function ensureCardObserveRoot() {
-    if (!cardObserver || !cardBlockerMode) return;
-    const preferred = getPreferredCardObserveRoot(cardBlockerMode);
-    if (preferred) {
-      if (cardObserveRoot === preferred && !cardObserveBroad && cardObserveRoot.isConnected) {
-        return;
-      }
-      try {
-        cardObserver.disconnect();
-        cardObserver.observe(preferred, CARD_OBSERVER_OPTIONS);
-        cardObserveRoot = preferred;
-        cardObserveBroad = false;
-      } catch (_) {
-        // Ignore observer bind errors
+  function setRootAttr(name, value) {
+    if (value === null || value === "") {
+      if (root.hasAttribute(name)) {
+        root.removeAttribute(name);
       }
       return;
     }
-
-    const fallback = document.body || document.documentElement;
-    if (!fallback || (cardObserveRoot === fallback && cardObserveBroad && cardObserveRoot.isConnected)) {
-      return;
-    }
-    try {
-      cardObserver.disconnect();
-      // 容器尚未挂载时仅监听 childList，避免在整棵文档树上监听 class 属性变化造成滚动卡顿
-      cardObserver.observe(fallback, BROAD_CARD_OBSERVER_OPTIONS);
-      cardObserveRoot = fallback;
-      cardObserveBroad = true;
-    } catch (_) {
-      // Ignore observer bind errors
-    }
-  }
-
-  function deferCardFullScan() {
-    if (cardFlushFrame) {
-      window.cancelAnimationFrame(cardFlushFrame);
-      cardFlushFrame = 0;
-    }
-    cardPendingRoots.clear();
-    cardFullScanPending = true;
-  }
-
-  function flushCardPending() {
-    cardFlushFrame = 0;
-    if (!cardObserver || !cardBlockerMode) return;
-    if (document.visibilityState === "hidden") {
-      deferCardFullScan();
-      return;
-    }
-
-    if (cardFullScanPending) {
-      cardFullScanPending = false;
-      scanCards(document, cardBlockerMode);
-    } else {
-      for (const node of cardPendingRoots) {
-        if (node.isConnected) {
-          scanCards(node, cardBlockerMode);
-        }
-      }
-    }
-
-    cardPendingRoots.clear();
-    ensureCardObserveRoot();
-  }
-
-  function scheduleCardFlush() {
-    if (cardFlushFrame) return;
-    cardFlushFrame = window.requestAnimationFrame(flushCardPending);
-  }
-
-  function queueCardRoot(node) {
-    if (cardFullScanPending || !node || !node.isConnected) return;
-    if (cardPendingRoots.size >= MAX_PENDING_ROOTS) {
-      cardPendingRoots.clear();
-      cardFullScanPending = true;
-      return;
-    }
-    cardPendingRoots.add(node);
-  }
-
-  function handleCardVisibilityChange() {
-    if (document.visibilityState === "hidden") {
-      deferCardFullScan();
-    } else if (cardFullScanPending || cardPendingRoots.size > 0) {
-      scheduleCardFlush();
-    }
-  }
-
-  function stopCardBlocker() {
-    if (cardObserver) {
-      cardObserver.disconnect();
-      cardObserver = null;
-    }
-    cardObserveRoot = null;
-    cardObserveBroad = false;
-    cardBlockerMode = "";
-    document.removeEventListener("visibilitychange", handleCardVisibilityChange);
-    if (cardFlushFrame) {
-      window.cancelAnimationFrame(cardFlushFrame);
-      cardFlushFrame = 0;
-    }
-    cardPendingRoots.clear();
-    cardFullScanPending = false;
-
-    document.querySelectorAll(`.${BLOCKED_CARD_CLASS}`).forEach((el) => {
-      el.classList.remove(BLOCKED_CARD_CLASS);
-    });
-  }
-
-  function startCardBlocker(mode) {
-    if (typeof MutationObserver === "undefined") return;
-    if (cardObserver && cardBlockerMode === mode) {
-      ensureCardObserveRoot();
-      return;
-    }
-    if (cardObserver) {
-      stopCardBlocker();
-    }
-
-    cardBlockerMode = mode;
-    scanCards(document, mode);
-
-    cardObserver = new MutationObserver((mutations) => {
-      if (document.visibilityState === "hidden") {
-        deferCardFullScan();
-        return;
-      }
-
-      for (const mutation of mutations) {
-        if (mutation.type === "attributes") {
-          const target = mutation.target;
-          if (!(target instanceof Element)) continue;
-          if (cardBlockerMode === "home") {
-            if (target.classList.contains(HOME_VIDEO_CARD_CLASS)) {
-              const slot = getCardSlot(target, "home");
-              if (slot) queueCardRoot(slot);
-            }
-          } else {
-            const slot = getCardSlot(target, "video");
-            if (slot) queueCardRoot(slot);
-          }
-          continue;
-        }
-
-        // 严禁在容器直接移除骨架/加载项时把整个 cardObserveRoot 入队重扫（防止滚动时全页 200 张卡重查）
-        if (
-          mutation.removedNodes.length > 0 &&
-          mutation.target instanceof Element &&
-          mutation.target !== cardObserveRoot
-        ) {
-          const slot = getCardSlot(mutation.target, cardBlockerMode);
-          if (slot) queueCardRoot(slot);
-        }
-
-        for (let i = 0; i < mutation.addedNodes.length; i++) {
-          const node = mutation.addedNodes[i];
-          if (node.nodeType === Node.ELEMENT_NODE) {
-            queueCardRoot(node);
-          }
-        }
-      }
-
-      if (cardFullScanPending || cardPendingRoots.size > 0) {
-        scheduleCardFlush();
-      }
-    });
-
-    ensureCardObserveRoot();
-    document.addEventListener("visibilitychange", handleCardVisibilityChange);
-  }
-
-  function syncUselessCardBlocker(pageType) {
-    const active = settings.enabled !== false && settings.hideUseless !== false;
-    if (active && (pageType === "home" || pageType === "video")) {
-      startCardBlocker(pageType);
-    } else {
-      stopCardBlocker();
+    if (root.getAttribute(name) !== value) {
+      root.setAttribute(name, value);
     }
   }
 
@@ -353,36 +98,27 @@
     const active = settings.enabled !== false;
     const pageType = getPageType();
 
-    if (pageType) {
-      root.setAttribute("data-bili-hf-page", pageType);
-    } else {
-      root.removeAttribute("data-bili-hf-page");
-    }
-
-    root.setAttribute("data-bili-hf-hide-promo", active && settings.hidePromo ? "1" : "0");
-    root.setAttribute("data-bili-hf-smart-fit", active ? "1" : "0");
-    root.setAttribute("data-bili-hf-hide-download", active && settings.hideDownload ? "1" : "0");
-    root.setAttribute(
-      "data-bili-hf-hide-right-text",
-      active && settings.hideRightText ? "1" : "0"
-    );
-    root.setAttribute(
+    setRootAttr("data-bili-hf-page", pageType);
+    setRootAttr("data-bili-hf-hide-promo", active && settings.hidePromo ? "1" : "0");
+    setRootAttr("data-bili-hf-smart-fit", active ? "1" : "0");
+    setRootAttr("data-bili-hf-hide-download", active && settings.hideDownload ? "1" : "0");
+    setRootAttr("data-bili-hf-hide-right-text", active && settings.hideRightText ? "1" : "0");
+    setRootAttr(
       "data-bili-hf-hide-useless",
       active && settings.hideUseless !== false ? "1" : "0"
     );
-    root.setAttribute(
+    setRootAttr(
       "data-bili-hf-hide-fixed-channel",
       active && settings.hideFixedChannel ? "1" : "0"
     );
 
     if (!active) {
       cancelRelaxTimer();
+      cancelResizeRelaxTimer();
       setCompactLevel(0);
       removeGhostHeader();
       invalidateSlideDownSnapshot();
     }
-
-    syncUselessCardBlocker(pageType);
   }
 
   function getHeaderElements() {
@@ -424,6 +160,13 @@
     if (relaxTimerId) {
       window.clearTimeout(relaxTimerId);
       relaxTimerId = 0;
+    }
+  }
+
+  function cancelResizeRelaxTimer() {
+    if (resizeRelaxTimerId) {
+      window.clearTimeout(resizeRelaxTimerId);
+      resizeRelaxTimerId = 0;
     }
   }
 
@@ -524,6 +267,7 @@
     if (
       settings.enabled === false ||
       getPageType() !== "home" ||
+      prefersReducedMotion() ||
       !header ||
       !bar ||
       !header.classList.contains("bili-header--slide-down")
@@ -543,6 +287,8 @@
         captureSnapshotIdleId = 0;
         if (
           settings.enabled === false ||
+          getPageType() !== "home" ||
+          prefersReducedMotion() ||
           !header.isConnected ||
           !bar.isConnected ||
           !header.classList.contains("bili-header--slide-down")
@@ -708,6 +454,13 @@
     compactLevelCache.clear();
   }
 
+  function setCompactCache(key, level) {
+    if (compactLevelCache.size >= MAX_COMPACT_CACHE_SIZE && !compactLevelCache.has(key)) {
+      compactLevelCache.clear();
+    }
+    compactLevelCache.set(key, level);
+  }
+
   function isBarOverflowing(bar, uploadBtn, rightEntry, viewportWidth) {
     if (!viewportWidth) return false;
 
@@ -745,14 +498,14 @@
     if (isSlideDown) return;
     // L3 已是最紧凑档位，下滑时必然同为 L3；其余档位若搜索框仍有 >=32px 弹性余量，可吸收下滑 Logo 宽度差
     if (chosenLevel === 3) {
-      compactLevelCache.set(getCompactCacheKey(vw, true, isMini), 3);
+      setCompactCache(getCompactCacheKey(vw, true, isMini), 3);
       return;
     }
     const searchBar = bar.querySelector(".center-search-container .center-search__bar");
     if (!searchBar) return;
     const minSearchWidth = chosenLevel === 0 ? 220 : chosenLevel === 1 ? 145 : 100;
     if (searchBar.getBoundingClientRect().width >= minSearchWidth + 32) {
-      compactLevelCache.set(getCompactCacheKey(vw, true, isMini), chosenLevel);
+      setCompactCache(getCompactCacheKey(vw, true, isMini), chosenLevel);
     }
   }
 
@@ -762,7 +515,15 @@
     pendingFullProbe = false;
 
     const { header, bar } = getHeaderElements();
-    if (!bar) return;
+    if (!bar) {
+      if ((boundHeader && !boundHeader.isConnected) || (boundBar && !boundBar.isConnected)) {
+        disconnectHeaderObservers();
+        boundHeader = null;
+        boundBar = null;
+        watchForHeaderMount();
+      }
+      return;
+    }
 
     if (header !== boundHeader || bar !== boundBar) {
       bindHeaderObservers(header, bar);
@@ -804,7 +565,7 @@
     // 零变更快速路径：当前档位未溢出且无需尝试放宽档位时，不修改任何 DOM 属性
     const currentlyOverflowing = isBarOverflowing(bar, uploadBtn, rightEntry, vw);
     if (!currentlyOverflowing && (!forceFullProbe || prevLevel === 0)) {
-      compactLevelCache.set(cacheKey, prevLevel);
+      setCompactCache(cacheKey, prevLevel);
       prewarmSlideDownCache(bar, vw, isSlideDown, isMini, prevLevel);
       return;
     }
@@ -839,7 +600,7 @@
       isMeasuring = false;
     }
 
-    compactLevelCache.set(cacheKey, currentCompactLevel);
+    setCompactCache(cacheKey, currentCompactLevel);
     prewarmSlideDownCache(bar, vw, isSlideDown, isMini, currentCompactLevel);
 
     if (currentCompactLevel !== prevLevel) {
@@ -899,7 +660,7 @@
     }
   }
 
-  function bindHeaderObservers(header, bar) {
+  function disconnectHeaderObservers() {
     if (headerAttrObserver) {
       headerAttrObserver.disconnect();
       headerAttrObserver = null;
@@ -909,6 +670,11 @@
       entryObserver = null;
     }
     entryObserverBroad = false;
+  }
+
+  function bindHeaderObservers(header, bar) {
+    stopBodyObserver();
+    disconnectHeaderObservers();
 
     boundHeader = header;
     boundBar = bar;
@@ -975,41 +741,95 @@
     }
   }
 
-  function watchForHeaderMount() {
-    const tryBind = () => {
-      const { header, bar } = getHeaderElements();
-      if (bar) {
-        if (header !== boundHeader || bar !== boundBar) {
-          bindHeaderObservers(header, bar);
-        }
-        markHeaderEntries(bar);
-        scheduleEvaluate(true);
-        return true;
-      }
-      return false;
+  function stopBodyObserver() {
+    if (bodyObserverStopTimerId) {
+      window.clearTimeout(bodyObserverStopTimerId);
+      bodyObserverStopTimerId = 0;
+    }
+    if (bodyObserver) {
+      bodyObserver.disconnect();
+      bodyObserver = null;
+    }
+  }
+
+  function scheduleBodyObserverAutoStop() {
+    if (bodyObserverStopTimerId) {
+      window.clearTimeout(bodyObserverStopTimerId);
+      bodyObserverStopTimerId = 0;
+    }
+    const armTimer = () => {
+      if (!bodyObserver || bodyObserverStopTimerId) return;
+      // 直播间/创作中心等不含 .bili-header__bar 的子站在页面加载完毕后自动断开，避免常驻监听弹幕/列表变动
+      bodyObserverStopTimerId = window.setTimeout(() => {
+        bodyObserverStopTimerId = 0;
+        stopBodyObserver();
+      }, HEADER_MOUNT_TIMEOUT_MS);
     };
+    if (document.readyState === "complete") {
+      armTimer();
+    } else if (!bodyObserverLoadBound) {
+      bodyObserverLoadBound = true;
+      window.addEventListener(
+        "load",
+        () => {
+          bodyObserverLoadBound = false;
+          armTimer();
+        },
+        { once: true, passive: true }
+      );
+    }
+  }
 
-    if (tryBind()) return;
-
-    const bodyObserver = new MutationObserver(() => {
-      if (tryBind()) {
-        // Keep watching lightly only if header isn't mounted yet; once mounted, disconnect.
-        bodyObserver.disconnect();
+  function tryBindHeader() {
+    const { header, bar } = getHeaderElements();
+    if (bar) {
+      if (header !== boundHeader || bar !== boundBar) {
+        bindHeaderObservers(header, bar);
+      } else {
+        stopBodyObserver();
       }
-    });
+      markHeaderEntries(bar);
+      scheduleEvaluate(true);
+      return true;
+    }
+    return false;
+  }
+
+  function watchForHeaderMount() {
+    if (tryBindHeader()) return;
 
     const startObserving = () => {
-      if (!tryBind() && document.body) {
+      bodyObserverDomReadyBound = false;
+      if (tryBindHeader() || !document.body) return;
+
+      if (!bodyObserver) {
+        bodyObserver = new MutationObserver((records) => {
+          // 仅检查新增子树，避免在无顶栏子站或异步加载期间反复全页 querySelector
+          for (const record of records) {
+            for (const node of record.addedNodes) {
+              if (!(node instanceof Element)) continue;
+              if (
+                node.matches(HEADER_BAR_SELECTOR) ||
+                (node.firstElementChild && node.querySelector(HEADER_BAR_SELECTOR))
+              ) {
+                if (tryBindHeader()) stopBodyObserver();
+                return;
+              }
+            }
+          }
+        });
         bodyObserver.observe(document.body, {
           childList: true,
           subtree: true,
         });
       }
+      scheduleBodyObserverAutoStop();
     };
 
     if (document.body) {
       startObserving();
-    } else {
+    } else if (!bodyObserverDomReadyBound) {
+      bodyObserverDomReadyBound = true;
       document.addEventListener("DOMContentLoaded", startObserving, { once: true });
     }
   }
@@ -1021,7 +841,16 @@
   if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.sync) {
     chrome.storage.sync.get(DEFAULT_SETTINGS, (stored) => {
       if (chrome.runtime && chrome.runtime.lastError) return;
-      settings = { ...DEFAULT_SETTINGS, ...stored };
+      const nextSettings = { ...DEFAULT_SETTINGS, ...stored };
+      let changed = false;
+      for (const key of Object.keys(DEFAULT_SETTINGS)) {
+        if (nextSettings[key] !== settings[key]) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return;
+      settings = nextSettings;
       clearCompactCache();
       invalidateSlideDownSnapshot();
       applySettingsToDom();
@@ -1032,7 +861,7 @@
       if (areaName !== "sync") return;
       let changed = false;
       for (const key of Object.keys(DEFAULT_SETTINGS)) {
-        if (changes[key]) {
+        if (changes[key] && changes[key].newValue !== settings[key]) {
           settings[key] = changes[key].newValue;
           changed = true;
         }
@@ -1050,11 +879,36 @@
   window.addEventListener(
     "resize",
     () => {
+      if (settings.enabled === false) return;
       const vw = document.documentElement.clientWidth;
-      if (Math.abs(vw - lastObservedViewportWidth) < 1) return;
+      const prevVw = lastObservedViewportWidth;
+      const delta = vw - prevVw;
+      if (Math.abs(delta) < 1) return;
       lastObservedViewportWidth = vw;
-      invalidateSlideDownSnapshot();
-      scheduleEvaluate(true);
+
+      if (cachedSlideDownBar || captureSnapshotTimerId || captureSnapshotIdleId) {
+        invalidateSlideDownSnapshot();
+      }
+
+      // 首次测量或缩小窗口：立即检查并在溢出时收紧，防止顶栏被裁切
+      if (prevVw === 0 || delta < 0) {
+        cancelResizeRelaxTimer();
+        scheduleEvaluate(false);
+        return;
+      }
+
+      // 放大窗口：大幅跳变（如最大化）立即探测放宽；小步拖拽防抖后再探测/预热缓存，避免每帧强制重排
+      const shouldProbeRelax = currentCompactLevel > 0;
+      if (shouldProbeRelax && delta >= RESIZE_LARGE_DELTA_PX) {
+        cancelResizeRelaxTimer();
+        scheduleEvaluate(true);
+      } else {
+        cancelResizeRelaxTimer();
+        resizeRelaxTimerId = window.setTimeout(() => {
+          resizeRelaxTimerId = 0;
+          scheduleEvaluate(shouldProbeRelax);
+        }, RESIZE_RELAX_DEBOUNCE_MS);
+      }
     },
     { passive: true }
   );
@@ -1063,26 +917,9 @@
     () => {
       clearCompactCache();
       scheduleEvaluate(true);
-      if (cardBlockerMode) {
-        cardFullScanPending = true;
-        scheduleCardFlush();
-      }
     },
     { passive: true }
   );
-  if (document.readyState === "loading") {
-    document.addEventListener(
-      "DOMContentLoaded",
-      () => {
-        if (cardBlockerMode) {
-          ensureCardObserveRoot();
-          cardFullScanPending = true;
-          scheduleCardFlush();
-        }
-      },
-      { once: true }
-    );
-  }
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready
       .then(() => {
@@ -1092,30 +929,69 @@
       .catch(() => {});
   }
 
-  function handleRouteChange() {
+  let routeResetScheduled = false;
+  let lastRoutePathname = stripLocalePathname(window.location.pathname);
+  let lastRoutePageType = getPageType();
+
+  function resetRouteState() {
+    routeResetScheduled = false;
+    const nextPathname = stripLocalePathname(window.location.pathname);
+    const nextPageType = getPageType();
+    const pathnameChanged = nextPathname !== lastRoutePathname;
+    const pageTypeChanged = nextPageType !== lastRoutePageType;
+    lastRoutePathname = nextPathname;
+    lastRoutePageType = nextPageType;
+
+    const hasConnectedHeader = !!(
+      boundBar &&
+      boundBar.isConnected &&
+      (!boundHeader || boundHeader.isConnected)
+    );
+
+    // 仅 query/hash 变化（如视频页 replaceState 清理参数或切分 P）且顶栏仍在 DOM 中时，无需清缓存与重绑监听
+    if (!pathnameChanged && !pageTypeChanged && hasConnectedHeader) {
+      return;
+    }
+
     cancelRelaxTimer();
+    cancelResizeRelaxTimer();
     removeGhostHeader();
     clearCompactCache();
     invalidateSlideDownSnapshot();
-    boundHeader = null;
-    boundBar = null;
+
+    if (!hasConnectedHeader) {
+      disconnectHeaderObservers();
+      boundHeader = null;
+      boundBar = null;
+    }
+
     applySettingsToDom();
-    if (cardBlockerMode) {
-      ensureCardObserveRoot();
-      cardFullScanPending = true;
-      scheduleCardFlush();
+    if (!hasConnectedHeader) {
+      watchForHeaderMount();
     }
     scheduleEvaluate(true);
   }
 
-  window.addEventListener("popstate", handleRouteChange);
-  window.addEventListener("hashchange", handleRouteChange);
+  function handleRouteChange() {
+    // 使用 microtask 合并同一事件循环内的连续导航，既防抖又不受 rAF 暂停或 isMeasuring 阻塞
+    if (routeResetScheduled) return;
+    routeResetScheduled = true;
+    if (typeof queueMicrotask === "function") {
+      queueMicrotask(resetRouteState);
+    } else {
+      Promise.resolve().then(resetRouteState);
+    }
+  }
+
   if (
     typeof window.navigation !== "undefined" &&
     window.navigation &&
     typeof window.navigation.addEventListener === "function"
   ) {
     window.navigation.addEventListener("currententrychange", handleRouteChange);
+  } else {
+    window.addEventListener("popstate", handleRouteChange);
+    window.addEventListener("hashchange", handleRouteChange);
   }
 
   watchForHeaderMount();
