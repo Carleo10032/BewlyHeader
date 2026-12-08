@@ -118,7 +118,6 @@ body {
 }
 
 .options {
-  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -130,58 +129,24 @@ body {
   pointer-events: none;
 }
 
-body.is-reordering,
-body.is-reordering * {
-  user-select: none;
-}
-
 .option-card {
-  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 11px 12px 11px 9px;
+  gap: 12px;
+  padding: 11px 12px;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 10px;
-  cursor: default;
-  user-select: none;
-  touch-action: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
 }
 
 .option-card:hover {
   border-color: var(--pink);
 }
 
-.option-card.is-dragging {
-  z-index: 10;
-  border-color: var(--pink);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.14);
-}
-
-.drag-handle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 12px;
-  height: 24px;
-  flex-shrink: 0;
-  color: var(--text-2);
-  opacity: 0.35;
-  transition: opacity 0.15s ease, color 0.15s ease;
-}
-
-.option-card:hover .drag-handle,
-.option-card.is-dragging .drag-handle {
-  opacity: 0.8;
-  color: var(--pink);
-}
-
 .option-info {
-  flex: 1;
-  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -206,7 +171,6 @@ body.is-reordering * {
   width: 38px;
   height: 22px;
   flex-shrink: 0;
-  cursor: pointer;
 }
 
 .switch input {
