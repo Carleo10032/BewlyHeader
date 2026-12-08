@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "BewlyHeader",
-  "version": "1.3.1",
-  "description": "优化 Bilibili 顶部导航栏，并屏蔽首页与视频页广告。",
+  "version": "1.4.0",
+  "description": "优化 Bilibili 顶部导航栏，自动防遮挡并支持精简入口与平滑过渡。",
   "permissions": [
     "storage",
     "scripting"

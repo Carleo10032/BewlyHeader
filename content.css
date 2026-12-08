@@ -9,7 +9,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   1. 隐藏顶部动态宣传/推广入口（热播中 / 解放西 / 发布会等 loc-entry，顶栏使用标记属性避免 li:has 全局匹配）
+   1. 隐藏顶部动态宣传/推广入口（热播中 / 解放西 / 发布会等 loc-entry，避免使用 :has 造成全局回溯开销）
    -------------------------------------------------------------------------- */
 html[data-bili-hf-hide-promo="1"] .bili-header .left-entry .left-loc-entry,
 html[data-bili-hf-hide-promo="1"] .bili-header .left-entry .loc-entry,
@@ -231,56 +231,7 @@ html:not([data-bili-hf-hide-right-text="1"]) .bili-header[data-bili-hf-compact="
 }
 
 /* --------------------------------------------------------------------------
-   4. 屏蔽首页与视频页广告（参照 BewlyCat，选择器属性名刻意避开 ads 关键字）
-   -------------------------------------------------------------------------- */
-/* 反广告拦截提示横幅 */
-html[data-bili-hf-hide-useless="1"] .adblock-tips {
-  display: none !important;
-}
-
-/* 首页：推荐流混入广告/推广卡片、楼层推广大卡、右下广告与桌面端提示 */
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .floor-single-card,
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .bili-video-card.is-rcmd:not(.enable-no-interest),
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .ad-report,
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .brand-ad-list,
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .adcard,
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .desktop-download-tip {
-  display: none !important;
-}
-
-/* 由浏览器随卡片内容更新外框显隐（精准 class 锚点 + 浅子树），避免在推荐流滚动与悬停时用 JS 扫描。 */
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] :is(.feed-card, .bili-feed-card):has(
-  .bili-video-card.is-rcmd:not(.enable-no-interest),
-  .bili-video-card__info--ad,
-  .bili-video-card__info--creative-ad,
-  a[href*="cm.bilibili.com"]
-),
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .video-page-card-small:has(
-  .bili-video-card__info--ad,
-  .bili-video-card__info--creative-ad,
-  a[href*="cm.bilibili.com"]
-) {
-  display: none !important;
-}
-
-/* 首页推荐卡片间距修正：屏蔽广告/推广卡片后 DOM 序号与网格行号不再对应，统一清除原生 nth-of-type 顶部外边距以防 4 列/5 列布局行内错位 */
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="home"] .recommended-container_floor-aside .container > * {
-  margin-top: 0px !important;
-}
-
-/* 视频播放页：侧栏横幅、游戏推广、直播推广与推荐区混入广告 */
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .ad-report,
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .brand-ad-list,
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .video-page-game-card-small,
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .pop-live-small-mode,
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .slide-ad-exp,
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .video-card-ad-small,
-html[data-bili-hf-hide-useless="1"][data-bili-hf-page="video"] .video-page-special-card-small {
-  display: none !important;
-}
-
-/* --------------------------------------------------------------------------
-   5. 首页顶栏与吸顶分区栏展开/收起平滑过渡动画
+   4. 首页顶栏与吸顶分区栏展开/收起平滑过渡动画
    -------------------------------------------------------------------------- */
 /* 顶栏展开：加快 B 站原生 biliHeaderSlideDown（原 0.3s linear -> 0.16s ease-out） */
 html[data-bili-hf-smart-fit="1"][data-bili-hf-page="home"] .bili-header.bili-header--slide-down:not(.bili-hf-ghost-header) .bili-header__bar {

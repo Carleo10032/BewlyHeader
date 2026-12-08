@@ -9,17 +9,11 @@
     hidePromo: true,
     hideDownload: false,
     hideRightText: false,
-    hideUseless: true,
     hideFixedChannel: false,
   };
 
   const SNAPSHOT_SKIP_SELECTOR =
     ".v-popover, .v-popover-content, .search-panel, iframe, script, .header-entry-avatar";
-  const HEADER_BAR_SELECTOR = ".bili-header__bar, .bili-header__menu";
-  const MAX_COMPACT_CACHE_SIZE = 64;
-  const HEADER_MOUNT_TIMEOUT_MS = 6000;
-  const RESIZE_RELAX_DEBOUNCE_MS = 120;
-  const RESIZE_LARGE_DELTA_PX = 80;
 
   const root = document.documentElement;
   let settings = { ...DEFAULT_SETTINGS };
@@ -28,7 +22,6 @@
   let evalRafId = 0;
   let pendingFullProbe = false;
   let relaxTimerId = 0;
-  let resizeRelaxTimerId = 0;
   let headerEntriesDirty = true;
   let lastObservedViewportWidth = 0;
   let boundHeader = null;
@@ -36,10 +29,6 @@
   let headerAttrObserver = null;
   let entryObserver = null;
   let entryObserverBroad = false;
-  let bodyObserver = null;
-  let bodyObserverStopTimerId = 0;
-  let bodyObserverLoadBound = false;
-  let bodyObserverDomReadyBound = false;
   const compactLevelCache = new Map();
 
   // 首页顶栏收起平滑淡出快照状态（避免透明/白底切换时文字与图标颜色闪烁）
@@ -70,51 +59,33 @@
     if (path === "/" || path === "/index.html") {
       return "home";
     }
-    if (
-      path.startsWith("/video/") ||
-      path.startsWith("/list/") ||
-      path.startsWith("/medialist/play/") ||
-      path.startsWith("/bangumi/play/") ||
-      path.startsWith("/festival/")
-    ) {
-      return "video";
-    }
     return "";
-  }
-
-  function setRootAttr(name, value) {
-    if (value === null || value === "") {
-      if (root.hasAttribute(name)) {
-        root.removeAttribute(name);
-      }
-      return;
-    }
-    if (root.getAttribute(name) !== value) {
-      root.setAttribute(name, value);
-    }
   }
 
   function applySettingsToDom() {
     const active = settings.enabled !== false;
     const pageType = getPageType();
 
-    setRootAttr("data-bili-hf-page", pageType);
-    setRootAttr("data-bili-hf-hide-promo", active && settings.hidePromo ? "1" : "0");
-    setRootAttr("data-bili-hf-smart-fit", active ? "1" : "0");
-    setRootAttr("data-bili-hf-hide-download", active && settings.hideDownload ? "1" : "0");
-    setRootAttr("data-bili-hf-hide-right-text", active && settings.hideRightText ? "1" : "0");
-    setRootAttr(
-      "data-bili-hf-hide-useless",
-      active && settings.hideUseless !== false ? "1" : "0"
+    if (pageType) {
+      root.setAttribute("data-bili-hf-page", pageType);
+    } else {
+      root.removeAttribute("data-bili-hf-page");
+    }
+
+    root.setAttribute("data-bili-hf-hide-promo", active && settings.hidePromo ? "1" : "0");
+    root.setAttribute("data-bili-hf-smart-fit", active ? "1" : "0");
+    root.setAttribute("data-bili-hf-hide-download", active && settings.hideDownload ? "1" : "0");
+    root.setAttribute(
+      "data-bili-hf-hide-right-text",
+      active && settings.hideRightText ? "1" : "0"
     );
-    setRootAttr(
+    root.setAttribute(
       "data-bili-hf-hide-fixed-channel",
       active && settings.hideFixedChannel ? "1" : "0"
     );
 
     if (!active) {
       cancelRelaxTimer();
-      cancelResizeRelaxTimer();
       setCompactLevel(0);
       removeGhostHeader();
       invalidateSlideDownSnapshot();
@@ -160,13 +131,6 @@
     if (relaxTimerId) {
       window.clearTimeout(relaxTimerId);
       relaxTimerId = 0;
-    }
-  }
-
-  function cancelResizeRelaxTimer() {
-    if (resizeRelaxTimerId) {
-      window.clearTimeout(resizeRelaxTimerId);
-      resizeRelaxTimerId = 0;
     }
   }
 
@@ -267,7 +231,6 @@
     if (
       settings.enabled === false ||
       getPageType() !== "home" ||
-      prefersReducedMotion() ||
       !header ||
       !bar ||
       !header.classList.contains("bili-header--slide-down")
@@ -287,8 +250,6 @@
         captureSnapshotIdleId = 0;
         if (
           settings.enabled === false ||
-          getPageType() !== "home" ||
-          prefersReducedMotion() ||
           !header.isConnected ||
           !bar.isConnected ||
           !header.classList.contains("bili-header--slide-down")
@@ -454,13 +415,6 @@
     compactLevelCache.clear();
   }
 
-  function setCompactCache(key, level) {
-    if (compactLevelCache.size >= MAX_COMPACT_CACHE_SIZE && !compactLevelCache.has(key)) {
-      compactLevelCache.clear();
-    }
-    compactLevelCache.set(key, level);
-  }
-
   function isBarOverflowing(bar, uploadBtn, rightEntry, viewportWidth) {
     if (!viewportWidth) return false;
 
@@ -498,14 +452,14 @@
     if (isSlideDown) return;
     // L3 已是最紧凑档位，下滑时必然同为 L3；其余档位若搜索框仍有 >=32px 弹性余量，可吸收下滑 Logo 宽度差
     if (chosenLevel === 3) {
-      setCompactCache(getCompactCacheKey(vw, true, isMini), 3);
+      compactLevelCache.set(getCompactCacheKey(vw, true, isMini), 3);
       return;
     }
     const searchBar = bar.querySelector(".center-search-container .center-search__bar");
     if (!searchBar) return;
     const minSearchWidth = chosenLevel === 0 ? 220 : chosenLevel === 1 ? 145 : 100;
     if (searchBar.getBoundingClientRect().width >= minSearchWidth + 32) {
-      setCompactCache(getCompactCacheKey(vw, true, isMini), chosenLevel);
+      compactLevelCache.set(getCompactCacheKey(vw, true, isMini), chosenLevel);
     }
   }
 
@@ -515,15 +469,7 @@
     pendingFullProbe = false;
 
     const { header, bar } = getHeaderElements();
-    if (!bar) {
-      if ((boundHeader && !boundHeader.isConnected) || (boundBar && !boundBar.isConnected)) {
-        disconnectHeaderObservers();
-        boundHeader = null;
-        boundBar = null;
-        watchForHeaderMount();
-      }
-      return;
-    }
+    if (!bar) return;
 
     if (header !== boundHeader || bar !== boundBar) {
       bindHeaderObservers(header, bar);
@@ -565,7 +511,7 @@
     // 零变更快速路径：当前档位未溢出且无需尝试放宽档位时，不修改任何 DOM 属性
     const currentlyOverflowing = isBarOverflowing(bar, uploadBtn, rightEntry, vw);
     if (!currentlyOverflowing && (!forceFullProbe || prevLevel === 0)) {
-      setCompactCache(cacheKey, prevLevel);
+      compactLevelCache.set(cacheKey, prevLevel);
       prewarmSlideDownCache(bar, vw, isSlideDown, isMini, prevLevel);
       return;
     }
@@ -600,7 +546,7 @@
       isMeasuring = false;
     }
 
-    setCompactCache(cacheKey, currentCompactLevel);
+    compactLevelCache.set(cacheKey, currentCompactLevel);
     prewarmSlideDownCache(bar, vw, isSlideDown, isMini, currentCompactLevel);
 
     if (currentCompactLevel !== prevLevel) {
@@ -660,7 +606,7 @@
     }
   }
 
-  function disconnectHeaderObservers() {
+  function bindHeaderObservers(header, bar) {
     if (headerAttrObserver) {
       headerAttrObserver.disconnect();
       headerAttrObserver = null;
@@ -670,11 +616,6 @@
       entryObserver = null;
     }
     entryObserverBroad = false;
-  }
-
-  function bindHeaderObservers(header, bar) {
-    stopBodyObserver();
-    disconnectHeaderObservers();
 
     boundHeader = header;
     boundBar = bar;
@@ -741,95 +682,63 @@
     }
   }
 
-  function stopBodyObserver() {
-    if (bodyObserverStopTimerId) {
-      window.clearTimeout(bodyObserverStopTimerId);
-      bodyObserverStopTimerId = 0;
-    }
-    if (bodyObserver) {
-      bodyObserver.disconnect();
-      bodyObserver = null;
-    }
-  }
-
-  function scheduleBodyObserverAutoStop() {
-    if (bodyObserverStopTimerId) {
-      window.clearTimeout(bodyObserverStopTimerId);
-      bodyObserverStopTimerId = 0;
-    }
-    const armTimer = () => {
-      if (!bodyObserver || bodyObserverStopTimerId) return;
-      // 直播间/创作中心等不含 .bili-header__bar 的子站在页面加载完毕后自动断开，避免常驻监听弹幕/列表变动
-      bodyObserverStopTimerId = window.setTimeout(() => {
-        bodyObserverStopTimerId = 0;
-        stopBodyObserver();
-      }, HEADER_MOUNT_TIMEOUT_MS);
-    };
-    if (document.readyState === "complete") {
-      armTimer();
-    } else if (!bodyObserverLoadBound) {
-      bodyObserverLoadBound = true;
-      window.addEventListener(
-        "load",
-        () => {
-          bodyObserverLoadBound = false;
-          armTimer();
-        },
-        { once: true, passive: true }
-      );
-    }
-  }
-
-  function tryBindHeader() {
-    const { header, bar } = getHeaderElements();
-    if (bar) {
-      if (header !== boundHeader || bar !== boundBar) {
-        bindHeaderObservers(header, bar);
-      } else {
-        stopBodyObserver();
-      }
-      markHeaderEntries(bar);
-      scheduleEvaluate(true);
-      return true;
-    }
-    return false;
-  }
-
   function watchForHeaderMount() {
-    if (tryBindHeader()) return;
+    let stopTimerId = 0;
+
+    const cleanupBodyObserver = () => {
+      if (stopTimerId) {
+        window.clearTimeout(stopTimerId);
+        stopTimerId = 0;
+      }
+      window.removeEventListener("load", armAutoDisconnect);
+      bodyObserver.disconnect();
+    };
+
+    const tryBind = () => {
+      const { header, bar } = getHeaderElements();
+      if (bar) {
+        if (header !== boundHeader || bar !== boundBar) {
+          bindHeaderObservers(header, bar);
+        }
+        markHeaderEntries(bar);
+        scheduleEvaluate(true);
+        return true;
+      }
+      return false;
+    };
+
+    if (tryBind()) return;
+
+    const bodyObserver = new MutationObserver(() => {
+      if (tryBind()) {
+        // Keep watching lightly only if header isn't mounted yet; once mounted, disconnect.
+        cleanupBodyObserver();
+      }
+    });
+
+    const armAutoDisconnect = () => {
+      if (stopTimerId) return;
+      // 直播间/创作中心等不含 .bili-header__bar 的子站在页面加载后自动断开，避免常驻监听
+      stopTimerId = window.setTimeout(cleanupBodyObserver, 5000);
+    };
 
     const startObserving = () => {
-      bodyObserverDomReadyBound = false;
-      if (tryBindHeader() || !document.body) return;
-
-      if (!bodyObserver) {
-        bodyObserver = new MutationObserver((records) => {
-          // 仅检查新增子树，避免在无顶栏子站或异步加载期间反复全页 querySelector
-          for (const record of records) {
-            for (const node of record.addedNodes) {
-              if (!(node instanceof Element)) continue;
-              if (
-                node.matches(HEADER_BAR_SELECTOR) ||
-                (node.firstElementChild && node.querySelector(HEADER_BAR_SELECTOR))
-              ) {
-                if (tryBindHeader()) stopBodyObserver();
-                return;
-              }
-            }
-          }
-        });
+      if (!tryBind() && document.body) {
         bodyObserver.observe(document.body, {
           childList: true,
           subtree: true,
         });
+        if (document.readyState === "complete") {
+          armAutoDisconnect();
+        } else {
+          window.addEventListener("load", armAutoDisconnect, { once: true, passive: true });
+        }
       }
-      scheduleBodyObserverAutoStop();
     };
 
     if (document.body) {
       startObserving();
-    } else if (!bodyObserverDomReadyBound) {
-      bodyObserverDomReadyBound = true;
+    } else {
       document.addEventListener("DOMContentLoaded", startObserving, { once: true });
     }
   }
@@ -841,16 +750,7 @@
   if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.sync) {
     chrome.storage.sync.get(DEFAULT_SETTINGS, (stored) => {
       if (chrome.runtime && chrome.runtime.lastError) return;
-      const nextSettings = { ...DEFAULT_SETTINGS, ...stored };
-      let changed = false;
-      for (const key of Object.keys(DEFAULT_SETTINGS)) {
-        if (nextSettings[key] !== settings[key]) {
-          changed = true;
-          break;
-        }
-      }
-      if (!changed) return;
-      settings = nextSettings;
+      settings = { ...DEFAULT_SETTINGS, ...stored };
       clearCompactCache();
       invalidateSlideDownSnapshot();
       applySettingsToDom();
@@ -861,7 +761,7 @@
       if (areaName !== "sync") return;
       let changed = false;
       for (const key of Object.keys(DEFAULT_SETTINGS)) {
-        if (changes[key] && changes[key].newValue !== settings[key]) {
+        if (changes[key]) {
           settings[key] = changes[key].newValue;
           changed = true;
         }
@@ -879,36 +779,11 @@
   window.addEventListener(
     "resize",
     () => {
-      if (settings.enabled === false) return;
       const vw = document.documentElement.clientWidth;
-      const prevVw = lastObservedViewportWidth;
-      const delta = vw - prevVw;
-      if (Math.abs(delta) < 1) return;
+      if (Math.abs(vw - lastObservedViewportWidth) < 1) return;
       lastObservedViewportWidth = vw;
-
-      if (cachedSlideDownBar || captureSnapshotTimerId || captureSnapshotIdleId) {
-        invalidateSlideDownSnapshot();
-      }
-
-      // 首次测量或缩小窗口：立即检查并在溢出时收紧，防止顶栏被裁切
-      if (prevVw === 0 || delta < 0) {
-        cancelResizeRelaxTimer();
-        scheduleEvaluate(false);
-        return;
-      }
-
-      // 放大窗口：大幅跳变（如最大化）立即探测放宽；小步拖拽防抖后再探测/预热缓存，避免每帧强制重排
-      const shouldProbeRelax = currentCompactLevel > 0;
-      if (shouldProbeRelax && delta >= RESIZE_LARGE_DELTA_PX) {
-        cancelResizeRelaxTimer();
-        scheduleEvaluate(true);
-      } else {
-        cancelResizeRelaxTimer();
-        resizeRelaxTimerId = window.setTimeout(() => {
-          resizeRelaxTimerId = 0;
-          scheduleEvaluate(shouldProbeRelax);
-        }, RESIZE_RELAX_DEBOUNCE_MS);
-      }
+      invalidateSlideDownSnapshot();
+      scheduleEvaluate(true);
     },
     { passive: true }
   );
@@ -929,69 +804,25 @@
       .catch(() => {});
   }
 
-  let routeResetScheduled = false;
-  let lastRoutePathname = stripLocalePathname(window.location.pathname);
-  let lastRoutePageType = getPageType();
-
-  function resetRouteState() {
-    routeResetScheduled = false;
-    const nextPathname = stripLocalePathname(window.location.pathname);
-    const nextPageType = getPageType();
-    const pathnameChanged = nextPathname !== lastRoutePathname;
-    const pageTypeChanged = nextPageType !== lastRoutePageType;
-    lastRoutePathname = nextPathname;
-    lastRoutePageType = nextPageType;
-
-    const hasConnectedHeader = !!(
-      boundBar &&
-      boundBar.isConnected &&
-      (!boundHeader || boundHeader.isConnected)
-    );
-
-    // 仅 query/hash 变化（如视频页 replaceState 清理参数或切分 P）且顶栏仍在 DOM 中时，无需清缓存与重绑监听
-    if (!pathnameChanged && !pageTypeChanged && hasConnectedHeader) {
-      return;
-    }
-
+  function handleRouteChange() {
     cancelRelaxTimer();
-    cancelResizeRelaxTimer();
     removeGhostHeader();
     clearCompactCache();
     invalidateSlideDownSnapshot();
-
-    if (!hasConnectedHeader) {
-      disconnectHeaderObservers();
-      boundHeader = null;
-      boundBar = null;
-    }
-
+    boundHeader = null;
+    boundBar = null;
     applySettingsToDom();
-    if (!hasConnectedHeader) {
-      watchForHeaderMount();
-    }
     scheduleEvaluate(true);
   }
 
-  function handleRouteChange() {
-    // 使用 microtask 合并同一事件循环内的连续导航，既防抖又不受 rAF 暂停或 isMeasuring 阻塞
-    if (routeResetScheduled) return;
-    routeResetScheduled = true;
-    if (typeof queueMicrotask === "function") {
-      queueMicrotask(resetRouteState);
-    } else {
-      Promise.resolve().then(resetRouteState);
-    }
-  }
-
+  window.addEventListener("popstate", handleRouteChange);
+  window.addEventListener("hashchange", handleRouteChange);
   if (
     typeof window.navigation !== "undefined" &&
     window.navigation &&
     typeof window.navigation.addEventListener === "function"
   ) {
     window.navigation.addEventListener("currententrychange", handleRouteChange);
-  } else {
-    window.addEventListener("popstate", handleRouteChange);
-    window.addEventListener("hashchange", handleRouteChange);
   }
 
   watchForHeaderMount();
