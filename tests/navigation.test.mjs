@@ -297,7 +297,8 @@ test('first wheel input and dynamic feed updates do not trigger extension work',
   set({enabled:false})
   assert.equal(sheets.length, 0)
   assert.deepEqual(requests, [])
-  assert.doesNotMatch(read('content.js'), /wheel|touchmove|addEventListener\(["']scroll|MutationObserver/)
+  // 首页和搜索页允许被动观察文档滚动，在下面的测试中逐页验证作用域。
+  assert.doesNotMatch(read('content.js'), /wheel|touchmove|preventDefault|MutationObserver/)
 })
 
 test('live sprite is isolated to the feed and fully reversible', async t => {
@@ -572,4 +573,244 @@ test('Vue popup synchronizes six options, pause and external storage changes', a
   await tick()
   assert.ok(find('#opt-hide-promo:checked'))
   assert.equal(all('input:disabled').length,0)
+})
+
+test('search slider retains native left, reverses in place and releases its animation on pause', async t => {
+  const html = '<div class="search-layout"><div class="search-tabs"><div class="vui_tabs--navbar"><div class="vui_tabs--nav-slider vui_tabs--nav-animation" style="left:76px"></div></div></div></div>'
+  const {window, find, set} = await fixture(t, html, {}, {search:true})
+  const el = find('.vui_tabs--nav-slider')
+  const moves = []
+  let cancelled = 0, stopped = 0, reduced = false
+  window.matchMedia = () => ({matches:reduced})
+  el.animate = (frames, options) => {
+    moves.push([frames[0].translate, options.duration, options.easing])
+    return {effect:{getComputedTiming:()=>({progress:0.75})}, cancel:()=>stopped++}
+  }
+  function change(from, to) {
+    el.style.left = to
+    el.getAnimations = () => [{
+      transitionProperty:'left', cancel:()=>cancelled++,
+      effect:{
+        getKeyframes:()=>[{left:from},{left:to}],
+        getTiming:()=>({duration:350,easing:'ease',delay:0}),
+        getComputedTiming:()=>({progress:0}),
+      },
+    }]
+    el.dispatchEvent(Object.assign(new window.Event('transitionrun'), {propertyName:'left'}))
+  }
+  change('0px','76px')
+  assert.equal(el.style.left,'76px')
+  change('76px','0px')
+  assert.deepEqual(moves, [['-76px',350,'ease'],['57px',350,'ease']])
+  assert.equal(stopped,1)
+  set({enabled:false})
+  assert.equal(stopped,2)
+  change('0px','76px')
+  assert.equal(cancelled,2)
+  set({enabled:true})
+  change('auto','76px')
+  assert.equal(cancelled,2)
+  reduced = true
+  change('76px','0px')
+  assert.equal(cancelled,3)
+  assert.equal(moves.length,2)
+  window.__BILI_HF_CONTENT__.dispose()
+  change('0px','76px')
+  assert.equal(cancelled,3)
+})
+
+const moving = 'data-bili-hf-scrolling'
+async function cardFixture(t, {search = false, mouse = true, url} = {}) {
+  const card = href => `<div class="bili-video-card"><div class="bili-video-card__wrap">
+    <a class="bili-video-card__image--link" href="${href}"><div class="bili-video-card__image">
+      <div class="bili-video-card__image--wrap"><img></div><div class="bili-video-card__mask"></div>
+    </div></a></div></div>`
+  const content = card('//www.bilibili.com/video/BV1') + card('https://www.bilibili.com/video/BV2') +
+    card('//live.bilibili.com/1') + card('https://cm.bilibili.com/cm/')
+  const page = await fixture(t, search ? content : `<div class="feed2">${content}</div>`, {hidePromo:false},
+    {url, search, defer:true})
+  const {window, finishRead, find} = page
+  const doc = window.document
+  if (search) doc.body.classList.add('search-layout')
+  const parent = find(search ? '.search-page' : '.feed2')
+  parent.setAttribute(moving, '')
+  window.matchMedia = query => ({matches: mouse && query.includes('any-hover')})
+  const listeners = new Map()
+  for (const target of [doc, window]) {
+    const add = target.addEventListener.bind(target)
+    const remove = target.removeEventListener.bind(target)
+    target.addEventListener = (name, fn, options) => {
+      if (name === 'scroll') listeners.set(fn, {target, options})
+      add(name, fn, options)
+    }
+    target.removeEventListener = (name, fn, options) => {
+      if (name === 'scroll') listeners.delete(fn)
+      remove(name, fn, options)
+    }
+  }
+  const timers = new Map()
+  window.setTimeout = (fn, delay) => { timers.set(fn, delay); return fn }
+  window.clearTimeout = fn => timers.delete(fn)
+  finishRead()
+  return {
+    ...page, doc, parent, timers, listeners,
+    scroll: () => doc.dispatchEvent(new window.Event('scroll')),
+    hover: node => node.dispatchEvent(new window.MouseEvent('mouseover', {bubbles:true})),
+  }
+}
+
+test('only desktop home and search lists use one passive document scroll listener', async t => {
+  for (const opts of [{}, {search:true}]) {
+    const {doc, listeners, parent, set, inject, window} = await cardFixture(t, opts)
+    assert.equal(parent.hasAttribute(moving),false)
+    inject()
+    set({hidePromo:true, hideDownload:true})
+    assert.equal(listeners.size,1)
+    const {target, options} = [...listeners.values()][0]
+    assert.equal(target,doc)
+    assert.equal(options.passive,true)
+    set({enabled:false})
+    assert.equal(listeners.size,0)
+    set({enabled:true})
+    assert.equal(listeners.size,1)
+    window.__BILI_HF_CONTENT__.dispose()
+    assert.equal(listeners.size,0)
+  }
+  for (const opts of [{mouse:false}, {search:true,mouse:false}, {url:'https://t.bilibili.com/'},
+    {url:'https://space.bilibili.com/1'}, {url:'https://www.bilibili.com/video/BV1'}]) {
+    const {listeners, sheets} = await cardFixture(t, opts)
+    assert.equal(listeners.size,0)
+    assert.equal(sheets.some(sheet=>sheet.source.includes(moving)),false)
+  }
+  assert.doesNotMatch(read('src/cards.js'), /getBoundingClientRect|scrollY|offsetHeight|getComputedStyle/)
+})
+
+test('one marker per scroll burst, restore on pause, movement, visibility change and timeout', async t => {
+  const {doc, window, parent, hover, scroll, timers, find, set} = await cardFixture(t, {search:true})
+  const card = find('.bili-video-card')
+  hover(card)
+  card.dispatchEvent(new window.Event('scroll'))
+  assert.equal(timers.size,0)
+  const observer = new window.MutationObserver(()=>{})
+  observer.observe(parent,{attributes:true,subtree:true})
+  for (let i=0;i<100;i++) scroll()
+  assert.equal(timers.size,1)
+  assert.equal([...timers.values()][0],100)
+  assert.equal(parent.hasAttribute(moving),true)
+  assert.deepEqual(observer.takeRecords().map(x=>x.attributeName),[moving])
+  doc.dispatchEvent(new window.Event('pointermove'))
+  assert.equal(parent.hasAttribute(moving),false)
+  scroll()
+  assert.equal(parent.hasAttribute(moving),false)
+  const [endBurst] = timers.keys()
+  endBurst()
+  assert.equal(timers.size,0)
+  for (const action of ['timeout','hidden','pause','dispose']) {
+    scroll()
+    assert.equal(parent.hasAttribute(moving),true)
+    if (action === 'timeout') [...timers.keys()][0]()
+    if (action === 'hidden') doc.dispatchEvent(new window.Event('visibilitychange'))
+    if (action === 'pause') set({enabled:false})
+    if (action === 'dispose') window.__BILI_HF_CONTENT__.dispose()
+    assert.equal(parent.hasAttribute(moving),false)
+    assert.equal(timers.size,0)
+    if (action === 'pause') set({enabled:true})
+  }
+  observer.disconnect()
+})
+
+test('scrolls starting outside cards only arm the first list reached by a stationary pointer', async t => {
+  for (const search of [false,true]) {
+    const {doc, parent, find, scroll, timers, window, set} = await cardFixture(t, {search})
+    const image = find('img')
+    const over = node => node.dispatchEvent(new window.Event('pointerover', {bubbles:true}))
+    const outside = doc.body.appendChild(find('.bili-video-card').cloneNode(true))
+    const observer = new window.MutationObserver(()=>{})
+    observer.observe(parent,{attributes:true})
+    scroll()
+    over(doc.body)
+    over(outside.querySelector('img'))
+    assert.equal(parent.hasAttribute(moving),false)
+    over(image)
+    over(image)
+    scroll()
+    assert.equal(parent.hasAttribute(moving),true)
+    assert.deepEqual(observer.takeRecords().map(x=>x.attributeName),[moving])
+    const [finish] = timers.keys()
+    finish()
+    observer.disconnect()
+    for (const action of ['move','timeout','hide','pause','dispose']) {
+      scroll()
+      if (action === 'move') doc.dispatchEvent(new window.Event('pointermove'))
+      if (action === 'timeout') [...timers.keys()][0]()
+      if (action === 'hide') doc.dispatchEvent(new window.Event('visibilitychange'))
+      if (action === 'pause') set({enabled:false})
+      if (action === 'dispose') window.__BILI_HF_CONTENT__.dispose()
+      over(image)
+      assert.equal(parent.hasAttribute(moving),false)
+      if (action === 'move') [...timers.keys()][0]()
+      if (action === 'pause') set({enabled:true})
+      assert.equal(timers.size,0)
+    }
+  }
+})
+
+test('card motion preserves links, hovered covers, focused controls and non-video cards', async t => {
+  for (const search of [false,true]) {
+    const {all, parent, doc, hover, scroll, window, set, sheets} = await cardFixture(t, {search})
+    const links = all('.bili-video-card__image--link')
+    const covers = all('.bili-video-card__image--wrap')
+    const hit = node => window.getComputedStyle(node).pointerEvents
+    scroll()
+    assert.equal(parent.hasAttribute(moving),false)
+    doc.dispatchEvent(new window.Event('visibilitychange'))
+    hover(all('.bili-video-card')[0])
+    scroll()
+    assert.equal(parent.hasAttribute(moving),true)
+    assert.equal(hit(covers[0]),'none')
+    assert.equal(hit(covers[1]),'none')
+    assert.notEqual(hit(covers[2]),'none')
+    assert.notEqual(hit(covers[3]),'none')
+    for (const link of links) assert.notEqual(hit(link),'none')
+    // jsdom 在 hover/focus 后仍会缓存旧 computedStyle，直接匹配生成的规则。
+    const sheet = sheets.find(s=>s.source.includes(moving)).node.sheet
+    const selector = [...sheet.cssRules].find(r=>r.style.getPropertyValue('pointer-events') === 'none').selectorText
+    assert.equal(covers[0].matches(selector),true)
+    hover(covers[0])
+    assert.equal(covers[0].matches(selector),false)
+    assert.equal(covers[1].matches(selector),true)
+    links[1].focus()
+    assert.equal(doc.activeElement,links[1])
+    assert.equal(covers[1].matches(selector),false)
+    assert.equal(sheets.some(s=>s.source.includes('transition-property: opacity, visibility')), !search)
+    set({enabled:false})
+    assert.equal(sheets.length,0)
+    assert.equal(doc.activeElement,links[1])
+    assert.equal(all('a')[0],links[0])
+  }
+})
+
+test('only the newly exposed cover under a stationary pointer gets a hover refresh after scrolling', async t => {
+  for (const search of [false,true]) {
+    const {all, hover, scroll, sheets, timers} = await cardFixture(t, {search})
+    const rules = sheets.find(s=>s.source.includes(moving)).node.sheet.cssRules
+    const refresh = [...rules].find(r=>r.style.overflow === 'clip').selectorText
+    const images = all('.bili-video-card__image')
+    const covers = all('.bili-video-card__image--wrap')
+    // jsdom 只将 :hover 应用于事件目标，分别模拟指针原来的卡片和滚动后露出的封面。
+    hover(all('.bili-video-card')[0])
+    scroll()
+    hover(images[1])
+    assert.equal(covers[1].matches(refresh),false)
+    const [endBurst] = timers.keys()
+    endBurst()
+    assert.equal(covers[1].matches(refresh),true)
+    assert.equal(covers[0].matches(refresh),false)
+    hover(covers[1])
+    assert.equal(covers[1].matches(refresh),false)
+    for (const i of [2,3]) {
+      hover(images[i])
+      assert.equal(covers[i].matches(refresh),false)
+    }
+  }
 })

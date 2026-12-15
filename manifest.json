@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BewlyHeader",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "自定义 B 站顶栏，精简入口、固定首页导航并保留原生搜索和用户菜单。",
   "permissions": [
     "storage",

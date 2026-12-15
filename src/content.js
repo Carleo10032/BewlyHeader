@@ -1,3 +1,5 @@
+import { optimizeCards } from './cards.js'
+import { optimizeSearchTabs } from './searchTabs.js'
 import { scheduleComments } from './comments.js'
 import { defaults, subscribeSettings } from './storage.js'
 import promo from './promo.css'
@@ -26,6 +28,8 @@ function start() {
   let disposed = false
   let loading = false
   let motion
+  let cancelSearchTabs
+  let cancelCards
   let cancelComments
 
   function setSheet(key, rules) {
@@ -91,7 +95,15 @@ function start() {
       setSheet('left', left && scoped('left-entry', left))
     }
     if (rightChanged) setSheet('right', on('hideRightText') && scoped('right-entry', right))
-    if (enabledChanged && isSearch) setSheet('search', settings.enabled && search)
+    if (enabledChanged && (isHome || isSearch)) {
+      cancelCards?.()
+      cancelCards = settings.enabled ? optimizeCards(setSheet, isHome) : undefined
+    }
+    if (enabledChanged && isSearch) {
+      setSheet('search', settings.enabled && search)
+      cancelSearchTabs?.()
+      cancelSearchTabs = settings.enabled ? optimizeSearchTabs() : undefined
+    }
     if (enabledChanged && isFeed) setSheet('dynamic', settings.enabled && dynamic)
     if (commentsChanged) {
       if (on('preloadComments')) cancelComments ??= scheduleComments(setSheet)
@@ -114,6 +126,8 @@ function start() {
     dispose() {
       disposed = true
       unsubscribe()
+      cancelCards?.()
+      cancelSearchTabs?.()
       cancelComments?.()
       for (const key of sheets.keys()) setSheet(key, null)
     },
