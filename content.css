@@ -1,53 +1,35 @@
-/* ==========================================================================
-   BewlyHeader — 极简纯 CSS B站顶栏优化
-   ========================================================================== */
-
-/* --------------------------------------------------------------------------
-   1. 隐藏顶部动态宣传/推广入口（热播中 / 解放西 / 发布会等运营位）
-   -------------------------------------------------------------------------- */
-html[data-bili-hf-hide-promo="1"] .bili-header .left-entry .left-loc-entry,
-html[data-bili-hf-hide-promo="1"] .bili-header .left-entry .loc-entry,
-html[data-bili-hf-hide-promo="1"] .bili-header .left-entry .loc-moveclip,
-html[data-bili-hf-hide-promo="1"] .bili-header .left-entry .loc-mc-box,
-html[data-bili-hf-hide-promo="1"] .bili-header .left-entry > .left-entry__item:has(.loc-entry, .loc-moveclip),
-html[data-bili-hf-hide-promo="1"] .bili-header .left-entry > .v-popover-wrap:has(.loc-entry, .loc-moveclip) {
+/* 顶栏右侧菜单，仅在隐藏图标文字时启用。 */
+:scope .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap) .right-entry__item-trigger .trigger-text,
+:scope .right-entry-outside .right-entry-text {
   display: none !important;
 }
 
-/* --------------------------------------------------------------------------
-   2. 可选：隐藏顶栏右侧图标文字（大会员、消息、动态、收藏、历史、创作中心仅保留图标）
-   -------------------------------------------------------------------------- */
-html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap) .right-entry__item-trigger .trigger-text,
-html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry-outside .right-entry-text {
-  display: none !important;
-}
-
-html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap) .right-entry__item-trigger .trigger-icon,
-html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry-outside .right-entry-icon {
+:scope .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap) .right-entry__item-trigger .trigger-icon,
+:scope .right-entry-outside .right-entry-icon {
   margin-bottom: 0 !important;
 }
 
-html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap),
-html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry-item:not(.right-entry-item--upload):not(.header-avatar-wrap) {
+:scope .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap),
+:scope .right-entry-item:not(.right-entry-item--upload):not(.header-avatar-wrap) {
   min-width: 28px !important;
   margin-right: 8px !important;
 }
 
-html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap):last-child,
-html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry-item:not(.right-entry-item--upload):not(.header-avatar-wrap):last-child {
+:scope .right-entry__item:not(.right-upload-entry):not(.header-avatar-wrap):last-child,
+:scope .right-entry-item:not(.right-entry-item--upload):not(.header-avatar-wrap):last-child {
   margin-right: 0 !important;
 }
 
-html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry-outside {
+:scope .right-entry-outside {
   min-width: 28px !important;
   margin-right: 8px !important;
 }
 
-html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry-item > .right-entry-outside {
+:scope .right-entry-item > .right-entry-outside {
   margin-right: 0 !important;
 }
 
-html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .right-entry__item.right-upload-entry,
-html[data-bili-hf-hide-right-text="1"] .bili-header .right-entry .header-upload-entry {
+:scope .right-entry__item.right-upload-entry,
+:scope .header-upload-entry {
   margin-left: 8px !important;
 }

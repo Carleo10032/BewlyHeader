@@ -207,3 +207,8 @@ body {
 .switch input:checked + .slider::before {
   transform: translateX(16px);
 }
+
+.switch input:focus-visible + .slider {
+  outline: 2px solid var(--pink);
+  outline-offset: 3px;
+}

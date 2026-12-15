@@ -7,47 +7,7 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <div class="container">
-      <header class="header">
-        <div class="brand">
-          <img class="brand-icon" src="icons/icon48.png" alt="BewlyHeader" />
-          <h1 class="title">BewlyHeader</h1>
-        </div>
-        <button
-          id="status-pill"
-          type="button"
-          class="status-pill is-active"
-          title="点击暂停或启用 BewlyHeader"
-        >
-          <span class="status-dot"></span>
-          <span id="status-text">已启用</span>
-        </button>
-      </header>
-
-      <main id="options-list" class="options">
-        <label class="option-card" for="opt-hide-promo">
-          <div class="option-info">
-            <span class="option-title">隐藏顶部推广入口</span>
-            <span class="option-desc">移除「热播中」「发布会」等运营位，释放顶栏空间</span>
-          </div>
-          <span class="switch">
-            <input type="checkbox" id="opt-hide-promo" />
-            <span class="slider"></span>
-          </span>
-        </label>
-
-        <label class="option-card" for="opt-hide-right-text">
-          <div class="option-info">
-            <span class="option-title">隐藏右侧图标文字</span>
-            <span class="option-desc">大会员、消息、动态、收藏、历史、创作中心仅保留图标</span>
-          </div>
-          <span class="switch">
-            <input type="checkbox" id="opt-hide-right-text" />
-            <span class="slider"></span>
-          </span>
-        </label>
-      </main>
-    </div>
+    <div id="app"></div>
     <script src="popup.js"></script>
   </body>
 </html>

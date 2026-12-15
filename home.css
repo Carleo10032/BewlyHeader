@@ -1,0 +1,61 @@
+/* 保持交互控件的屏幕坐标不变，避免临界点从负偏移跳回 0。 */
+.bili-feed4 > .bili-header > .bili-header__bar {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+  animation: none !important;
+}
+
+/* 只在原生导航完整时替换底色。固定定位的顶栏自身创建层叠上下文。 */
+.bili-feed4 > .bili-header > .bili-header__bar:where(:has(> .left-entry):has(> .center-search-container):has(> .right-entry)) {
+  background-color: transparent !important;
+  box-shadow: none !important;
+  transition: none !important;
+}
+
+.bili-feed4 > .bili-header > .bili-header__bar:where(:has(> .left-entry):has(> .center-search-container):has(> .right-entry))::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--bg1, #fff);
+  box-shadow: 0 2px 4px rgb(0 0 0 / 8%);
+  opacity: 0;
+}
+
+.bili-feed4 > .bili-header.bili-header--slide-down > .bili-header__bar:where(:has(> .left-entry):has(> .center-search-container):has(> .right-entry))::before {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bili-feed4 > .bili-header > .bili-header__bar:where(:has(> .left-entry):has(> .center-search-container):has(> .right-entry))::before {
+    transition: opacity 160ms ease-out;
+  }
+}
+
+/* bewly:channel */
+@media (prefers-reduced-motion: no-preference) {
+  /* 由站点决定 display。退出提示只负责淡出，未识别时仍按原生方式立即隐藏。 */
+  .bili-feed4 > .header-channel {
+    animation: none !important;
+    transition: opacity 150ms ease-out;
+  }
+
+  @starting-style {
+    .bili-feed4 > .header-channel {
+      opacity: 0;
+    }
+  }
+
+  @supports (transition-behavior: allow-discrete) {
+    .bili-feed4 > .header-channel:is([style*="display: none" i], [style*="display:none" i]) {
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 150ms ease-out, display 150ms allow-discrete;
+    }
+  }
+}

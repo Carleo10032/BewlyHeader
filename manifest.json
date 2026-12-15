@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "BewlyHeader",
-  "version": "1.5.0",
-  "description": "精简 Bilibili 顶部导航栏，隐藏推广入口并支持右侧仅保留图标。",
+  "version": "2.3.0",
+  "description": "自定义 B 站顶栏，精简入口、固定首页导航并保留原生搜索和用户菜单。",
   "permissions": [
     "storage",
     "scripting"
@@ -32,13 +32,22 @@
       "matches": [
         "*://*.bilibili.com/*"
       ],
-      "css": [
-        "content.css"
-      ],
       "js": [
         "content.js"
       ],
       "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "home.css"
+      ],
+      "matches": [
+        "*://www.bilibili.com/*",
+        "*://bilibili.com/*"
+      ],
+      "use_dynamic_url": true
     }
   ]
 }
