@@ -57,24 +57,9 @@ function createHideStyleManager() {
   return { update, clear }
 }
 
-// 只拦截视频预览层自身的进入事件，保留链接和内部按钮的交互。
-const previewLayer = 'a[href*="/video/"] > .bili-video-card__image > .bili-video-card__image--wrap'
-const sidebarPreviewLayer = '.rec-list :is(.video-page-card-small, .video-page-operator-card-small) .pic-box'
-
-// 原生预览层同时负责显示“稍后再看”，拦截后由 CSS 接管显示。
-const previewCss = `
-${previewLayer}:hover .bili-watch-later--pip {
-  display: flex !important;
-}`
-
 function startHide() {
   const site = resolveSiteContext()
   if (!site.supported) return { version, dispose() {} }
-
-  const previewSelector = site.isVideo ? sidebarPreviewLayer : site.isHome || site.isSearch ? previewLayer : null
-  function blockHoverPreview(event) {
-    if (event.target.matches?.(previewSelector)) event.stopPropagation()
-  }
 
   const styleManager = createHideStyleManager()
   let current = normalizeSettings(defaults)
@@ -83,12 +68,8 @@ function startHide() {
   function apply(patch) {
     if (disposed) return
     current = normalizeSettings({ ...current, ...patch })
-    const enabled = isSiteEnabled(site, current)
-    const blockPreview = enabled && current.disableHoverPreview && previewSelector !== null
-    if (blockPreview) document.addEventListener('mouseenter', blockHoverPreview, true)
-    else document.removeEventListener('mouseenter', blockHoverPreview, true)
-    if (enabled) {
-      styleManager.update(buildHideOriginalCss(site, current) + (blockPreview && !site.isVideo ? previewCss : ''))
+    if (isSiteEnabled(site, current)) {
+      styleManager.update(buildHideOriginalCss(site, current))
     } else {
       styleManager.clear()
     }
@@ -101,7 +82,6 @@ function startHide() {
     dispose() {
       disposed = true
       unsubscribe()
-      document.removeEventListener('mouseenter', blockHoverPreview, true)
       styleManager.clear()
     },
   }

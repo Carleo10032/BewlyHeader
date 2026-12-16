@@ -353,11 +353,7 @@ test('popup renders 3 tabs and updates settings including item ordering and site
   const tabs = [...fx.document.querySelectorAll('[role="tab"]')]
   assert.equal(tabs.length, 3)
 
-  const preview = [...fx.document.querySelectorAll('.option-card')]
-    .find(row => row.textContent.includes('禁止悬停预览')).querySelector('input')
-  assert.equal(preview.checked, false)
-  preview.click()
-  assert.equal(fx.values.disableHoverPreview, true)
+  assert.ok(!fx.document.body.textContent.includes('禁止悬停预览'))
 
   // Switch to items tab
   tabs[1].click()
@@ -884,91 +880,26 @@ test('a delayed first history read cannot undo a clear from another tab', async 
   assert.equal(shadow.querySelector('.bh-history-tags'), null)
 })
 
-test('feed card preview interception only applies to enabled home and search pages', async t => {
-  for (const [url, supported] of [
-    ['https://www.bilibili.com/', true],
-    ['https://search.bilibili.com/all?keyword=music', true],
-    ['https://www.bilibili.com/video/BV1xx411c7mD/', false],
+test('legacy settings cannot block native card previews after upgrade', async t => {
+  for (const [url, cardClass] of [
+    ['https://www.bilibili.com/', ''],
+    ['https://search.bilibili.com/all?keyword=music', ''],
+    ['https://www.bilibili.com/video/BV1xx411c7mD/', 'video-page-card-small'],
+    ['https://www.bilibili.com/video/BV1xx411c7mD/', 'video-page-operator-card-small'],
   ]) {
-    const { document, window, setSync } = await createFixture(t, { url })
-    const card = document.createElement('a')
-    card.href = '//www.bilibili.com/video/BV1xx411c7mD/'
-    card.innerHTML = '<div class="bili-video-card__image"><div class="bili-video-card__image--wrap"><button class="bili-watch-later--pip"></button></div></div>'
-    const layer = card.querySelector('.bili-video-card__image--wrap')
-    const button = card.querySelector('button')
-    let previews = 0
-    let controls = 0
-    let clicks = 0
-    layer.addEventListener('mouseenter', () => previews++)
-    button.addEventListener('mouseenter', () => controls++)
-    card.addEventListener('click', e => { clicks++; e.preventDefault() })
-    const enter = node => node.dispatchEvent(new window.MouseEvent('mouseenter'))
-    document.body.append(card)
-    enter(layer)
-    assert.equal(previews, 1)
-    await setSync({ disableHoverPreview: true })
-    const expected = supported ? 1 : 2
-    enter(layer)
-    assert.equal(previews, expected)
-    enter(button)
-    button.click()
-    layer.click()
-    assert.equal(controls, 1)
-    assert.equal(clicks, 2)
-    const extra = card.cloneNode(true)
-    document.body.append(extra)
-    const newLayer = extra.querySelector('.bili-video-card__image--wrap')
-    let extraCount = 0
-    newLayer.addEventListener('mouseenter', () => extraCount++)
-    enter(newLayer)
-    assert.equal(extraCount, supported ? 0 : 1)
-    await setSync({ enabled: false })
-    enter(layer)
-    assert.equal(previews, expected + 1)
-    await setSync({ enabled: true, disableHoverPreview: false })
-    enter(layer)
-    assert.equal(previews, expected + 2)
-  }
-})
-
-test('video sidebar preview switch leaves player, links and watch-later controls alone', async t => {
-  const { document, window, setSync } = await createFixture(t, {
-    url: 'https://www.bilibili.com/video/BV1xx411c7mD/',
-    initial: { disableHoverPreview: true },
-  })
-  const page = document.createElement('main')
-  page.innerHTML = '<div class="pic-box"><video></video></div><div class="rec-list"></div>'
-  document.body.append(page)
-  const enter = node => {
-    let received = false
-    const listener = () => { received = true }
-    node.addEventListener('mouseenter', listener)
-    node.dispatchEvent(new window.MouseEvent('mouseenter'))
-    node.removeEventListener('mouseenter', listener)
-    return received
-  }
-  assert.ok(enter(page.querySelector('video')))
-  assert.ok(enter(page.querySelector('.pic-box')))
-  for (const kind of ['video-page-card-small', 'video-page-operator-card-small']) {
+    const { document, window } = await createFixture(t, {
+      url, initial: { disableHoverPreview: true },
+    })
     const card = document.createElement('div')
-    card.className = kind
-    card.innerHTML = '<div class="card-box"><div class="pic-box"><a href="/video/BV1xx411c7mD/">视频</a><button class="watch-later-video"></button></div></div>'
-    page.querySelector('.rec-list').append(card)
-    const box = card.querySelector('.pic-box')
-    assert.equal(enter(box), false)
-    assert.ok(enter(box.querySelector('button')))
-    assert.ok(enter(box.querySelector('a')))
-    let clicks = 0
-    box.addEventListener('click', e => { clicks++; e.preventDefault() })
-    box.querySelector('a').click()
-    box.querySelector('button').click()
-    assert.equal(clicks, 2)
-    await setSync({ disableHoverPreview: false })
-    assert.ok(enter(box))
-    await setSync({ disableHoverPreview: true, enabledSites: ['search'] })
-    assert.ok(enter(box))
-    await setSync({ enabledSites: defaults.enabledSites })
-    assert.equal(enter(box), false)
+    card.innerHTML = cardClass
+      ? `<div class="rec-list"><div class="${cardClass}"><div class="pic-box"></div></div></div>`
+      : '<a href="/video/BV1xx411c7mD/"><div class="bili-video-card__image"><div class="bili-video-card__image--wrap"></div></div></a>'
+    document.body.append(card)
+    const layer = card.querySelector('.pic-box, .bili-video-card__image--wrap')
+    let received = false
+    layer.addEventListener('mouseenter', () => { received = true })
+    layer.dispatchEvent(new window.MouseEvent('mouseenter'))
+    assert.ok(received, url)
   }
 })
 
