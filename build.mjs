@@ -25,7 +25,7 @@ const options = {
   plugins: [components],
   bundle: true,
   format: 'iife',
-  target: 'chrome110',
+  target: 'chrome116',
   minify: true,
   legalComments: 'inline',
   define: {
@@ -38,11 +38,22 @@ const options = {
 
 await build({
   ...options,
+  entryPoints: ['src/hide.js'],
+})
+
+await build({
+  ...options,
   entryPoints: ['src/content.js'],
   loader: { '.css': 'text' },
+  banner: {
+    js: '/*! Generated from src/. Vue license:\n' + readFileSync('node_modules/vue/LICENSE', 'utf8') + '*/',
+  },
 })
+
 await build({
   ...options,
   entryPoints: ['src/popup.js'],
-  banner: { js: '/*! Generated from src/. Vue license:\n' + readFileSync('node_modules/vue/LICENSE', 'utf8') + '*/' },
+  banner: {
+    js: '/*! Generated from src/. Vue license:\n' + readFileSync('node_modules/vue/LICENSE', 'utf8') + '*/',
+  },
 })

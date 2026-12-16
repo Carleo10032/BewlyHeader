@@ -1,0 +1,694 @@
+const CACHE_TTL = {
+  nav: 60_000,
+  stat: 60_000,
+  unread: 45_000,
+  searchDefault: 120_000,
+  hotSearch: 120_000,
+  dynamics: 30_000,
+  favorites: 60_000,
+  watchlater: 30_000,
+  history: 30_000,
+  live: 30_000,
+}
+
+const memoryCache = new Map()
+const inflightRequests = new Map()
+const HISTORY_STORAGE_KEY = 'bewly_search_history'
+const USER_CACHE_KEY = 'bewly_user_cache'
+const DYNAMIC_BASELINE_PREFIX = 'bewly_dyn_baseline_'
+const MAX_SEARCH_HISTORY = 20
+
+function readCache(key, ttl) {
+  const entry = memoryCache.get(key)
+  if (!entry) return null
+  if (Date.now() - entry.at > ttl) {
+    memoryCache.delete(key)
+    return null
+  }
+  return entry.value
+}
+
+function writeCache(key, value) {
+  memoryCache.set(key, { value, at: Date.now() })
+  return value
+}
+
+export function clearApiCache(prefix = '') {
+  if (!prefix) {
+    memoryCache.clear()
+    return
+  }
+  for (const key of memoryCache.keys()) {
+    if (key.startsWith(prefix)) memoryCache.delete(key)
+  }
+}
+
+export function normalizeImageUrl(url, suffix = '') {
+  if (!url || typeof url !== 'string') return ''
+  let normalized = url.trim()
+  if (normalized.startsWith('//')) normalized = 'https:' + normalized
+  else if (normalized.startsWith('http://')) normalized = 'https://' + normalized.slice(7)
+  if (suffix && normalized.includes('hdslb.com') && !normalized.includes('@')) {
+    normalized += suffix
+  }
+  return normalized
+}
+
+export function getCsrfToken() {
+  const match = (document.cookie || '').match(/(?:^|;\s*)bili_jct=([^;]+)/)
+  return match ? decodeURIComponent(match[1]) : ''
+}
+
+export function getCookieUid() {
+  const match = (document.cookie || '').match(/(?:^|;\s*)DedeUserID=(\d+)/)
+  return match ? Number(match[1]) : 0
+}
+
+function readLocalStorage(key, fallback) {
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    return new Promise(resolve => {
+      chrome.storage.local.get({ [key]: fallback }, res => {
+        resolve(res ? res[key] : fallback)
+      })
+    })
+  }
+  return Promise.resolve(fallback)
+}
+
+function writeLocalStorage(key, value) {
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    return new Promise(resolve => {
+      chrome.storage.local.set({ [key]: value }, resolve)
+    })
+  }
+  return Promise.resolve()
+}
+
+export async function getCachedNavUser() {
+  const cookieUid = getCookieUid()
+  if (!cookieUid) return null
+  const cached = await readLocalStorage(USER_CACHE_KEY, null)
+  if (!cached || !cached.isLogin || Number(cached.mid) !== cookieUid) return null
+  return cached
+}
+
+export async function saveCachedNavUser(user) {
+  if (!user || !user.isLogin || !user.mid) {
+    await writeLocalStorage(USER_CACHE_KEY, null)
+    return
+  }
+  await writeLocalStorage(USER_CACHE_KEY, {
+    isLogin: true,
+    mid: Number(user.mid),
+    uname: String(user.uname || ''),
+    face: String(user.face || ''),
+    money: Number(user.money ?? 0),
+    bcoin: Number(user.bcoin ?? 0),
+    level: Number(user.level ?? 0),
+    currentExp: Number(user.currentExp ?? 0),
+    nextExp: Number(user.nextExp ?? 0),
+    isVip: Boolean(user.isVip),
+    vipLabel: String(user.vipLabel || ''),
+  })
+}
+
+export function dynamicBaselineKey(mid) {
+  return `${DYNAMIC_BASELINE_PREFIX}${mid}`
+}
+
+export async function getDynamicBaseline(mid) {
+  if (!mid) return ''
+  const val = await readLocalStorage(dynamicBaselineKey(mid), '')
+  return typeof val === 'string' ? val : ''
+}
+
+function compareNumericId(a, b) {
+  const sa = String(a || '').trim()
+  const sb = String(b || '').trim()
+  if (!sa && !sb) return 0
+  if (!sa) return -1
+  if (!sb) return 1
+  if (/^\d+$/.test(sa) && /^\d+$/.test(sb)) {
+    const ba = BigInt(sa)
+    const bb = BigInt(sb)
+    return ba === bb ? 0 : ba > bb ? 1 : -1
+  }
+  return sa.localeCompare(sb)
+}
+
+export async function saveDynamicBaseline(mid, baseline) {
+  if (!mid || !baseline) return
+  const next = String(baseline).trim()
+  if (!next) return
+  const existing = await getDynamicBaseline(mid)
+  if (existing && compareNumericId(next, existing) <= 0) return
+  await writeLocalStorage(dynamicBaselineKey(mid), next)
+}
+
+const PROXY_ONLY_HOSTS = new Set(['s.search.bilibili.com', 'passport.bilibili.com'])
+
+function shouldUseProxyFirst(url) {
+  try {
+    return PROXY_ONLY_HOSTS.has(new URL(url).hostname)
+  } catch {
+    return false
+  }
+}
+
+async function fetchViaBackground(url, { method = 'GET', body, contentType } = {}) {
+  const result = await new Promise((resolve, reject) => {
+    chrome.runtime.sendMessage(
+      { type: 'bewly-api', url, method, body, contentType },
+      response => {
+        if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message))
+        else resolve(response)
+      },
+    )
+  })
+  if (result?.ok) return result.data
+  throw new Error(result?.status ? `HTTP ${result.status}` : 'Proxy request failed')
+}
+
+async function fetchDirect(url, { method = 'GET', body, contentType } = {}) {
+  const headers = { Accept: 'application/json, text/plain, */*' }
+  if (contentType) headers['Content-Type'] = contentType
+  const init = { method, credentials: 'include', headers }
+  if (body !== undefined && method !== 'GET' && method !== 'HEAD') init.body = body
+  const response = await fetch(url, init)
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return response.json()
+}
+
+export async function requestJson(url, options = {}) {
+  const method = (options.method || 'GET').toUpperCase()
+  const isDedupable = method === 'GET'
+  if (isDedupable && inflightRequests.has(url)) {
+    return inflightRequests.get(url)
+  }
+
+  const run = async () => {
+    const hasProxy = typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function'
+    const hasFetch = typeof fetch === 'function'
+
+    if (shouldUseProxyFirst(url) && hasProxy) {
+      try {
+        return await fetchViaBackground(url, options)
+      } catch {
+        if (hasFetch) return fetchDirect(url, options)
+        throw new Error('Request failed')
+      }
+    }
+
+    // 对齐 Bilibili Evolved：支持 CORS 的 B 站接口优先页面直连，避免唤醒 Service Worker 与 IPC 开销
+    if (hasFetch) {
+      try {
+        return await fetchDirect(url, options)
+      } catch {
+        if (hasProxy) return fetchViaBackground(url, options)
+        throw new Error('Request failed')
+      }
+    }
+
+    if (hasProxy) return fetchViaBackground(url, options)
+    throw new Error('No fetch implementation available')
+  }
+
+  const promise = run()
+  if (!isDedupable) return promise
+  inflightRequests.set(url, promise)
+  try {
+    return await promise
+  } finally {
+    if (inflightRequests.get(url) === promise) inflightRequests.delete(url)
+  }
+}
+
+export async function fetchNavUser(force = false) {
+  const key = 'nav'
+  if (!force) {
+    const cached = readCache(key, CACHE_TTL.nav)
+    if (cached) return cached
+  }
+  const json = await requestJson('https://api.bilibili.com/x/web-interface/nav')
+  const data = json?.data || {}
+  const user = {
+    isLogin: Boolean(data.isLogin),
+    mid: data.mid || 0,
+    uname: data.uname || '',
+    face: normalizeImageUrl(data.face, '@96w_96h_1c.webp'),
+    money: Number(data.money ?? 0),
+    bcoin: Number(data.wallet?.bcoin_balance ?? 0),
+    level: Number(data.level_info?.current_level ?? 0),
+    currentExp: Number(data.level_info?.current_exp ?? 0),
+    nextExp: data.level_info?.next_exp === '--' ? 0 : Number(data.level_info?.next_exp ?? 0),
+    isVip: Number(data.vipStatus) === 1,
+    vipLabel: data.vip?.label?.text || (Number(data.vipStatus) === 1 ? '大会员' : ''),
+  }
+  saveCachedNavUser(user).catch(() => {})
+  return writeCache(key, user)
+}
+
+export async function fetchNavStat(force = false) {
+  const key = 'stat'
+  if (!force) {
+    const cached = readCache(key, CACHE_TTL.stat)
+    if (cached) return cached
+  }
+  const json = await requestJson('https://api.bilibili.com/x/web-interface/nav/stat')
+  const data = json?.data || {}
+  return writeCache(key, {
+    following: Number(data.following ?? 0),
+    follower: Number(data.follower ?? 0),
+    dynamicCount: Number(data.dynamic_count ?? 0),
+  })
+}
+
+export async function fetchUnreadCounts(force = false, mid = 0) {
+  const key = 'unread'
+  if (!force) {
+    const cached = readCache(key, CACHE_TTL.unread)
+    if (cached) return cached
+  }
+  const uid = mid || getCookieUid()
+  const baseline = await getDynamicBaseline(uid)
+  const dynUrl = baseline
+    ? `https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all/update?type=all&update_baseline=${encodeURIComponent(baseline)}`
+    : 'https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=all'
+
+  const [msgFeed, whisper, dynamicUpdate] = await Promise.allSettled([
+    requestJson('https://api.bilibili.com/x/msgfeed/unread'),
+    requestJson('https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread?build=0&mobi_app=web'),
+    requestJson(dynUrl),
+  ])
+
+  const feedData = msgFeed.status === 'fulfilled' ? msgFeed.value?.data || {} : {}
+  const whisperData = whisper.status === 'fulfilled' ? whisper.value?.data || {} : {}
+  const dynData = dynamicUpdate.status === 'fulfilled' ? dynamicUpdate.value?.data || {} : {}
+
+  // 首次尚未建立基线时，记录当前最新动态 ID 作为初始基线，避免永久显示旧动态红点
+  let dynamicsTotal = 0
+  if (baseline) {
+    dynamicsTotal = Number(dynData.update_num ?? 0)
+  } else if (uid) {
+    const initBaseline = dynData.update_baseline || dynData.items?.[0]?.id_str || ''
+    if (initBaseline) saveDynamicBaseline(uid, initBaseline).catch(() => {})
+  }
+
+  const reply = Number(feedData.reply ?? 0)
+  const at = Number(feedData.at ?? 0)
+  const like = Number(feedData.like ?? 0)
+  const sys = Number(feedData.sys_msg ?? 0)
+  const dm = Number(whisperData.follow_unread ?? 0) + Number(whisperData.unfollow_unread ?? 0)
+  const messagesTotal = reply + at + like + sys + dm
+
+  return writeCache(key, {
+    reply,
+    at,
+    like,
+    sys,
+    dm,
+    messagesTotal,
+    dynamicsTotal,
+  })
+}
+
+export async function markDynamicsRead(mid, latestBaseline = '') {
+  const uid = mid || getCookieUid()
+  if (!uid) return
+  clearApiCache('unread')
+  if (latestBaseline) {
+    await saveDynamicBaseline(uid, latestBaseline)
+    return
+  }
+  try {
+    const json = await requestJson('https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=all')
+    const baseline = json?.data?.update_baseline || json?.data?.items?.[0]?.id_str || ''
+    if (baseline) await saveDynamicBaseline(uid, baseline)
+  } catch {
+    // 静默忽略网络错误
+  }
+}
+
+export async function fetchSearchDefault() {
+  const key = 'searchDefault'
+  const cached = readCache(key, CACHE_TTL.searchDefault)
+  if (cached) return cached
+  try {
+    const json = await requestJson('https://api.bilibili.com/x/web-interface/wbi/search/default')
+    const data = json?.data || {}
+    return writeCache(key, {
+      showName: data.show_name || '搜索视频、番剧或 UP 主',
+      keyword: data.name || '',
+      url: data.url || '',
+    })
+  } catch {
+    return { showName: '搜索视频、番剧或 UP 主', keyword: '', url: '' }
+  }
+}
+
+export async function fetchHotSearch(force = false) {
+  const key = 'hotSearch'
+  if (!force) {
+    const cached = readCache(key, CACHE_TTL.hotSearch)
+    if (cached) return cached
+  }
+  let list = []
+  try {
+    const json = await requestJson('https://api.bilibili.com/x/web-interface/wbi/search/square?limit=10')
+    list = json?.data?.trending?.list || []
+  } catch {
+    const json = await requestJson('https://s.search.bilibili.com/main/hotword')
+    list = json?.list || []
+  }
+  const items = list.slice(0, 10).map((item, index) => ({
+    rank: index + 1,
+    keyword: item.keyword || item.show_name || '',
+    showName: item.show_name || item.keyword || '',
+    icon: normalizeImageUrl(item.icon || ''),
+    isHot: Boolean(item.icon && /hot|new|live/i.test(item.icon)) || index < 3,
+  }))
+  return writeCache(key, items)
+}
+
+export async function fetchSearchSuggest(term) {
+  const clean = (term || '').trim()
+  if (!clean) return []
+  const url = `https://s.search.bilibili.com/main/suggest?term=${encodeURIComponent(clean)}&main_ver=v1&highlight=`
+  const json = await requestJson(url)
+  const tags = json?.result?.tag
+  if (!Array.isArray(tags)) return []
+  return tags.slice(0, 10).map(item => ({
+    value: String(item.value || '').trim(),
+  })).filter(item => item.value)
+}
+
+export async function getSearchHistory() {
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    const result = await new Promise(resolve => {
+      chrome.storage.local.get({ [HISTORY_STORAGE_KEY]: [] }, resolve)
+    })
+    return Array.isArray(result?.[HISTORY_STORAGE_KEY]) ? result[HISTORY_STORAGE_KEY] : []
+  }
+  return []
+}
+
+export async function saveSearchHistory(keyword) {
+  const clean = (keyword || '').trim()
+  if (!clean) return getSearchHistory()
+  const list = await getSearchHistory()
+  const next = [clean, ...list.filter(item => item !== clean)].slice(0, MAX_SEARCH_HISTORY)
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    await new Promise(resolve => chrome.storage.local.set({ [HISTORY_STORAGE_KEY]: next }, resolve))
+  }
+  return next
+}
+
+export async function removeSearchHistoryItem(keyword) {
+  const list = await getSearchHistory()
+  const next = list.filter(item => item !== keyword)
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    await new Promise(resolve => chrome.storage.local.set({ [HISTORY_STORAGE_KEY]: next }, resolve))
+  }
+  return next
+}
+
+export async function clearSearchHistory() {
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    await new Promise(resolve => chrome.storage.local.set({ [HISTORY_STORAGE_KEY]: [] }, resolve))
+  }
+  return []
+}
+
+export async function fetchDynamics(type = 'video', force = false) {
+  const key = `dynamics:${type}`
+  if (!force) {
+    const cached = readCache(key, CACHE_TTL.dynamics)
+    if (cached) return cached
+  }
+  const json = await requestJson(
+    `https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=${encodeURIComponent(type)}`,
+  )
+  const latestBaseline = json?.data?.update_baseline || json?.data?.items?.[0]?.id_str || ''
+  const rawItems = json?.data?.items || []
+  const items = rawItems
+    .map(item => {
+      const author = item.modules?.module_author || {}
+      const dyn = item.modules?.module_dynamic || {}
+      const major = dyn.major || {}
+      const archive = major.archive
+      const opus = major.opus
+      const article = major.article
+      const descText = dyn.desc?.text || opus?.summary?.text || ''
+
+      if (archive) {
+        return {
+          id: item.id_str || archive.bvid,
+          kind: 'video',
+          bvid: archive.bvid || '',
+          aid: archive.aid || '',
+          title: archive.title || descText || '无标题视频',
+          cover: normalizeImageUrl(archive.cover, '@320w_200h_1c.webp'),
+          duration: archive.duration_text || '',
+          url: archive.jump_url
+            ? (archive.jump_url.startsWith('//') ? 'https:' + archive.jump_url : archive.jump_url)
+            : `https://www.bilibili.com/video/${archive.bvid}`,
+          authorName: author.name || '',
+          authorFace: normalizeImageUrl(author.face, '@64w_64h_1c.webp'),
+          pubTime: author.pub_time || '',
+        }
+      }
+
+      if (opus || article || descText) {
+        const cover = opus?.pics?.[0]?.url || article?.covers?.[0] || ''
+        const jumpUrl = opus?.jump_url || article?.jump_url || `https://t.bilibili.com/${item.id_str}`
+        return {
+          id: item.id_str || String(Math.random()),
+          kind: 'post',
+          bvid: '',
+          aid: '',
+          title: opus?.title || article?.title || descText.slice(0, 60) || '动态更新',
+          cover: normalizeImageUrl(cover, '@320w_200h_1c.webp'),
+          duration: article ? '专栏' : '动态',
+          url: jumpUrl.startsWith('//') ? 'https:' + jumpUrl : jumpUrl,
+          authorName: author.name || '',
+          authorFace: normalizeImageUrl(author.face, '@64w_64h_1c.webp'),
+          pubTime: author.pub_time || '',
+        }
+      }
+      return null
+    })
+    .filter(Boolean)
+    .slice(0, 20)
+
+  return writeCache(key, { items, baseline: latestBaseline })
+}
+
+export async function fetchFavoriteFolders(mid, force = false) {
+  if (!mid) return []
+  const key = `favorites:folders:${mid}`
+  if (!force) {
+    const cached = readCache(key, CACHE_TTL.favorites)
+    if (cached) return cached
+  }
+  const json = await requestJson(
+    `https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=${encodeURIComponent(mid)}`,
+  )
+  const folders = (json?.data?.list || []).map(folder => ({
+    id: folder.id,
+    title: folder.title || '默认收藏夹',
+    count: Number(folder.media_count ?? 0),
+  }))
+  return writeCache(key, folders)
+}
+
+export async function fetchFavoriteItems(mediaId, force = false) {
+  if (!mediaId) return []
+  const key = `favorites:items:${mediaId}`
+  if (!force) {
+    const cached = readCache(key, CACHE_TTL.favorites)
+    if (cached) return cached
+  }
+  const json = await requestJson(
+    `https://api.bilibili.com/x/v3/fav/resource/list?media_id=${encodeURIComponent(mediaId)}&pn=1&ps=20&platform=web`,
+  )
+  const items = (json?.data?.medias || []).map(media => ({
+    id: media.id,
+    bvid: media.bvid || '',
+    title: media.title || '',
+    cover: normalizeImageUrl(media.cover, '@320w_200h_1c.webp'),
+    duration: formatDuration(media.duration),
+    authorName: media.upper?.name || '',
+    url: media.bvid
+      ? `https://www.bilibili.com/video/${media.bvid}`
+      : `https://www.bilibili.com/video/av${media.id}`,
+  }))
+  return writeCache(key, items)
+}
+
+export async function fetchWatchLater(force = false) {
+  const key = 'watchlater'
+  if (!force) {
+    const cached = readCache(key, CACHE_TTL.watchlater)
+    if (cached) return cached
+  }
+  const json = await requestJson('https://api.bilibili.com/x/v2/history/toview/web')
+  const items = (json?.data?.list || []).slice(0, 24).map(item => ({
+    aid: item.aid,
+    bvid: item.bvid || '',
+    title: item.title || '',
+    cover: normalizeImageUrl(item.pic, '@320w_200h_1c.webp'),
+    duration: formatDuration(item.duration),
+    progressPercent: calcProgressPercent(item.progress, item.duration),
+    authorName: item.owner?.name || '',
+    url: item.bvid
+      ? `https://www.bilibili.com/list/watchlater?bvid=${item.bvid}`
+      : `https://www.bilibili.com/list/watchlater?oid=${item.aid}`,
+  }))
+  return writeCache(key, items)
+}
+
+export async function addWatchLater(bvid) {
+  const csrf = getCsrfToken()
+  if (!csrf || !bvid) return false
+  const body = new URLSearchParams({ bvid, csrf }).toString()
+  const json = await requestJson('https://api.bilibili.com/x/v2/history/toview/add', {
+    method: 'POST',
+    body,
+    contentType: 'application/x-www-form-urlencoded',
+  })
+  if (json?.code === 0) {
+    clearApiCache('watchlater')
+    return true
+  }
+  return false
+}
+
+export async function removeWatchLater(aid) {
+  const csrf = getCsrfToken()
+  if (!csrf || !aid) return false
+  const body = new URLSearchParams({ aid: String(aid), csrf }).toString()
+  const json = await requestJson('https://api.bilibili.com/x/v2/history/toview/del', {
+    method: 'POST',
+    body,
+    contentType: 'application/x-www-form-urlencoded',
+  })
+  if (json?.code === 0) {
+    clearApiCache('watchlater')
+    return true
+  }
+  return false
+}
+
+export async function fetchHistory(force = false) {
+  const key = 'history'
+  if (!force) {
+    const cached = readCache(key, CACHE_TTL.history)
+    if (cached) return cached
+  }
+  const json = await requestJson('https://api.bilibili.com/x/web-interface/history/cursor?ps=30&type=all')
+  const items = (json?.data?.list || []).map(item => {
+    const hist = item.history || {}
+    let url = item.uri || ''
+    if (!url) {
+      if (hist.bvid) url = `https://www.bilibili.com/video/${hist.bvid}`
+      else if (hist.business === 'pgc' && hist.epid) url = `https://www.bilibili.com/bangumi/play/ep${hist.epid}`
+      else if (hist.business === 'live' && hist.oid) url = `https://live.bilibili.com/${hist.oid}`
+      else if (hist.business === 'article' && hist.oid) url = `https://www.bilibili.com/read/cv${hist.oid}`
+      else url = 'https://www.bilibili.com/account/history'
+    }
+    const cover = item.cover || item.covers?.[0] || ''
+    return {
+      id: `${hist.business || 'v'}-${hist.oid || hist.bvid || item.view_at}`,
+      bvid: hist.bvid || '',
+      title: item.title || '',
+      cover: normalizeImageUrl(cover, '@320w_200h_1c.webp'),
+      authorName: item.author_name || '',
+      badge: item.badge || '',
+      duration: formatDuration(item.duration),
+      progressText: formatHistoryProgress(item.progress, item.duration),
+      progressPercent: calcProgressPercent(item.progress, item.duration),
+      viewTime: formatRelativeTime(item.view_at),
+      url,
+    }
+  })
+  return writeCache(key, items)
+}
+
+export async function fetchLiveFollowing(force = false) {
+  const key = 'live'
+  if (!force) {
+    const cached = readCache(key, CACHE_TTL.live)
+    if (cached) return cached
+  }
+  const json = await requestJson(
+    'https://api.live.bilibili.com/xlive/web-ucenter/user/following?page=1&page_size=24&ignoreRecord=1&hit_ab=true',
+  )
+  const items = (json?.data?.list || [])
+    .filter(item => Number(item.live_status) === 1)
+    .slice(0, 12)
+    .map(item => ({
+      roomid: item.roomid,
+      uname: item.uname || '',
+      title: item.title || '',
+      face: normalizeImageUrl(item.face, '@96w_96h_1c.webp'),
+      area: item.area_name_v2 || '',
+      url: `https://live.bilibili.com/${item.roomid}`,
+    }))
+  return writeCache(key, items)
+}
+
+export async function logoutBilibili() {
+  const csrf = getCsrfToken()
+  if (!csrf) return false
+  const body = new URLSearchParams({ biliCSRF: csrf }).toString()
+  const json = await requestJson('https://passport.bilibili.com/login/exit/v2', {
+    method: 'POST',
+    body,
+    contentType: 'application/x-www-form-urlencoded',
+  })
+  if (json?.code === 0) {
+    saveCachedNavUser(null).catch(() => {})
+    return true
+  }
+  return false
+}
+
+export function formatDuration(seconds) {
+  const total = Number(seconds)
+  if (!Number.isFinite(total) || total <= 0) return ''
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = Math.floor(total % 60)
+  const pad = n => String(n).padStart(2, '0')
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`
+}
+
+export function calcProgressPercent(progress, duration) {
+  const p = Number(progress)
+  const d = Number(duration)
+  if (p === -1) return 100
+  if (!Number.isFinite(p) || !Number.isFinite(d) || d <= 0 || p <= 0) return 0
+  return Math.min(100, Math.max(4, Math.round((p / d) * 100)))
+}
+
+export function formatHistoryProgress(progress, duration) {
+  const p = Number(progress)
+  if (p === -1) return '已看完'
+  if (!Number.isFinite(p) || p <= 0) return ''
+  if (Number(duration) > 0) return `${formatDuration(p)} / ${formatDuration(duration)}`
+  return formatDuration(p)
+}
+
+export function formatRelativeTime(unixSec) {
+  const ts = Number(unixSec)
+  if (!Number.isFinite(ts) || ts <= 0) return ''
+  const date = new Date(ts * 1000)
+  const now = new Date()
+  const pad = n => String(n).padStart(2, '0')
+  const hm = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  if (date.toDateString() === now.toDateString()) return `今天 ${hm}`
+  const yesterday = new Date(now)
+  yesterday.setDate(now.getDate() - 1)
+  if (date.toDateString() === yesterday.toDateString()) return `昨天 ${hm}`
+  return `${date.getMonth() + 1}-${date.getDate()} ${hm}`
+}

@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
   "name": "BewlyHeader",
-  "version": "2.4.0",
-  "description": "自定义 B 站顶栏，精简入口、固定首页导航并保留原生搜索和用户菜单。",
+  "version": "3.0.5",
+  "description": "轻量独立的 B 站自定义顶栏扩展：隐藏原生顶栏、零干扰原页面，提供可定制入口与原生级二级悬浮面板。",
   "permissions": [
     "storage",
     "scripting"
   ],
   "host_permissions": [
-    "*://*.bilibili.com/*"
+    "*://*.bilibili.com/*",
+    "*://*.hdslb.com/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -30,24 +31,33 @@
   "content_scripts": [
     {
       "matches": [
-        "*://*.bilibili.com/*"
+        "*://www.bilibili.com/*",
+        "*://bilibili.com/*",
+        "*://t.bilibili.com/*",
+        "*://search.bilibili.com/*",
+        "*://space.bilibili.com/*",
+        "*://message.bilibili.com/*"
+      ],
+      "js": [
+        "hide.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "*://www.bilibili.com/*",
+        "*://bilibili.com/*",
+        "*://t.bilibili.com/*",
+        "*://search.bilibili.com/*",
+        "*://space.bilibili.com/*",
+        "*://message.bilibili.com/*"
       ],
       "js": [
         "content.js"
       ],
-      "run_at": "document_start"
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "home.css"
-      ],
-      "matches": [
-        "*://www.bilibili.com/*",
-        "*://bilibili.com/*"
-      ],
-      "use_dynamic_url": true
+      "run_at": "document_idle",
+      "all_frames": false
     }
   ]
 }
