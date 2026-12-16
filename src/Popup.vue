@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { NAV_ITEMS, SITES } from './storage.js'
 import { error, ready, resetItems, setOption, settings } from './settings.js'
 
+const version = chrome.runtime.getManifest().version
 const activeTab = ref('appearance')
 const dragState = ref({ index: -1, overIndex: -1 })
 
@@ -117,7 +118,7 @@ function onDragEnd() {
         <div>
           <div class="title-row">
             <h1 class="title">BewlyHeader</h1>
-            <span class="version-badge">v3.0.3</span>
+            <span class="version-badge">v{{ version }}</span>
           </div>
         </div>
       </div>

@@ -18,8 +18,12 @@ function isAllowedApiUrl(rawUrl) {
 
 chrome.runtime.onInstalled.addListener(async () => {
   try {
-    const scripts = chrome.runtime.getManifest().content_scripts || []
-    const matches = scripts[0]?.matches || []
+    // 仅补载隔离环境里的顶栏。MAIN 脚本必须在页面注册监听器前运行，刷新时由 Chrome 注入。
+    const scripts = chrome.runtime.getManifest().content_scripts.filter(
+      entry => (entry.world ?? 'ISOLATED') === 'ISOLATED',
+    )
+    if (!scripts.length) return
+    const matches = scripts[0].matches
     const files = scripts.flatMap(entry => entry.js || [])
     const tabs = await chrome.tabs.query({ url: matches })
     await Promise.allSettled(

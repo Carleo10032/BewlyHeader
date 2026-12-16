@@ -106,14 +106,27 @@ function clampDropdown() {
   })
 }
 
-function openFocus() {
+function showPanel() {
   if (!focused.value) {
     focused.value = true
     document.addEventListener('pointerdown', onDocPointerDown, true)
     clampDropdown()
   }
-  activeIndex.value = -1
   ensureSearchData()
+}
+
+function openFocus() {
+  // 提交到新标签页后输入框可能仍有焦点。focus 和 click 只处理一次。
+  if (focused.value) return
+  showPanel()
+  updateSuggestions(0)
+}
+
+function resetSuggestions() {
+  clearTimeout(suggestTimer)
+  suggestSeq += 1
+  suggestions.value = []
+  activeIndex.value = -1
 }
 
 function closePanel() {
@@ -121,21 +134,24 @@ function closePanel() {
     focused.value = false
     document.removeEventListener('pointerdown', onDocPointerDown, true)
   }
-  activeIndex.value = -1
+  resetSuggestions()
 }
 
-function onInput() {
+function onInput(event) {
+  if (event.isComposing) return
+  if (!focused.value) showPanel()
+  updateSuggestions(180)
+}
+
+function updateSuggestions(delay) {
+  resetSuggestions()
   rawQuery.value = query.value
-  activeIndex.value = -1
-  clearTimeout(suggestTimer)
-  const term = query.value.trim()
+  const term = rawQuery.value.trim()
   if (!term) {
-    suggestSeq += 1
-    suggestions.value = []
     clampDropdown()
     return
   }
-  const seq = ++suggestSeq
+  const seq = suggestSeq
   suggestTimer = setTimeout(async () => {
     try {
       const list = await fetchSearchSuggest(term)
@@ -146,7 +162,7 @@ function onInput() {
     } catch {
       if (suggestSeq === seq) suggestions.value = []
     }
-  }, 180)
+  }, delay)
 }
 
 function splitHighlight(text, term) {
@@ -200,11 +216,9 @@ async function submitSearch(explicitKeyword) {
 function clearInput() {
   query.value = ''
   rawQuery.value = ''
-  activeIndex.value = -1
-  suggestSeq += 1
-  clearTimeout(suggestTimer)
-  suggestions.value = []
+  resetSuggestions()
   inputRef.value?.focus()
+  openFocus()
   clampDropdown()
 }
 
@@ -300,7 +314,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (loadedOnce && chrome.runtime?.id) chrome.storage.onChanged.removeListener(onHistoryChanged)
-  clearTimeout(suggestTimer)
+  resetSuggestions()
   shield.onBlur()
   document.removeEventListener('pointerdown', onDocPointerDown, true)
 })
@@ -322,6 +336,7 @@ onBeforeUnmount(() => {
         :placeholder="placeholder"
         aria-label="搜索 B 站内容"
         @focus="openFocus"
+        @click="openFocus"
         @input="onInput"
         @compositionstart="composing = true"
         @compositionend="composing = false"

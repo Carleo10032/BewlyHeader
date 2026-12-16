@@ -971,3 +971,46 @@ test('video sidebar preview switch leaves player, links and watch-later controls
     assert.equal(enter(box), false)
   }
 })
+
+test('prefilled searches suggest on focus, reopen after submission and clear to history', async t => {
+  const fx = await createFixture(t, {
+    url: 'https://search.bilibili.com/all?keyword=终末地',
+    initial: { openInNewTab: true },
+    apiResponses: {
+      ['suggest?term=' + encodeURIComponent('终末地音乐') + '&']: { result: { tag: [{ value: '终末地音乐会' }] } },
+      ['suggest?term=' + encodeURIComponent('终末地') + '&']: { result: { tag: [{ value: '终末地音乐' }] } },
+    },
+  })
+  const opened = []
+  fx.window.open = url => opened.push(url)
+  const root = fx.document.getElementById('bewly-header-v3-host').shadowRoot
+  const input = root.querySelector('.bh-search-input')
+  const requests = () => fx.apiCalls.filter(url => url.includes('/main/suggest'))
+  const item = () => root.querySelector('.bh-suggest-item')
+  assert.equal(input.value, '终末地')
+  assert.equal(requests().length, 0)
+  input.focus()
+  input.click()
+  await tick(40)
+  assert.equal(requests().length, 1)
+  assert.equal(item().textContent.trim(), '终末地音乐')
+  item().click()
+  await tick(30)
+  assert.equal(opened.length, 1)
+  assert.equal(root.activeElement, input)
+  assert.equal(root.querySelector('.bh-search-panel'), null)
+  input.click()
+  await tick(40)
+  assert.equal(item().textContent.trim(), '终末地音乐会')
+  input.blur()
+  await tick(5)
+  assert.equal(item(), null)
+  input.focus()
+  await tick(40)
+  assert.equal(item().textContent.trim(), '终末地音乐会')
+  root.querySelector('.bh-search-clear').click()
+  await tick(10)
+  assert.equal(input.value, '')
+  assert.ok(root.querySelector('.bh-history-tags'))
+  assert.equal(item(), null)
+})
