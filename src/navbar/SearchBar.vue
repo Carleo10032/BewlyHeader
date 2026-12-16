@@ -9,6 +9,7 @@ import {
   fetchSearchDefault,
   fetchSearchSuggest,
   getSearchHistory,
+  HISTORY_STORAGE_KEY,
   removeSearchHistoryItem,
   saveSearchHistory,
 } from '../api.js'
@@ -68,16 +69,28 @@ function readInitialKeyword() {
   }
 }
 
+let historyChanged = false
+
+function onHistoryChanged(changes, area) {
+  if (area !== 'local' || !changes[HISTORY_STORAGE_KEY]) return
+  historyChanged = true
+  const next = changes[HISTORY_STORAGE_KEY].newValue
+  history.value = Array.isArray(next) ? next : []
+}
+
 async function ensureSearchData() {
   if (loadedOnce) return
   loadedOnce = true
   loadingHot.value = true
-  const [hist, hot, def] = await Promise.allSettled([
-    getSearchHistory(),
+  // 先订阅再读取，避免首次读取的旧快照覆盖其他标签页刚清空的记录。
+  chrome.storage.onChanged.addListener(onHistoryChanged)
+  getSearchHistory().then(list => {
+    if (!historyChanged) history.value = list
+  }).catch(() => {})
+  const [hot, def] = await Promise.allSettled([
     fetchHotSearch(),
     fetchSearchDefault(),
   ])
-  if (hist.status === 'fulfilled') history.value = hist.value
   if (hot.status === 'fulfilled') hotList.value = hot.value
   if (def.status === 'fulfilled' && def.value) {
     placeholder.value = def.value.showName || placeholder.value
@@ -171,7 +184,7 @@ async function submitSearch(explicitKeyword) {
     if (!fallbackTerm) return
     query.value = fallbackTerm
     rawQuery.value = fallbackTerm
-    history.value = await saveSearchHistory(fallbackTerm)
+    await saveSearchHistory(fallbackTerm)
     closePanel()
     navigateTo(`https://search.bilibili.com/all?keyword=${encodeURIComponent(fallbackTerm)}`)
     return
@@ -179,7 +192,7 @@ async function submitSearch(explicitKeyword) {
 
   query.value = typed
   rawQuery.value = typed
-  history.value = await saveSearchHistory(typed)
+  await saveSearchHistory(typed)
   closePanel()
   navigateTo(`https://search.bilibili.com/all?keyword=${encodeURIComponent(typed)}`)
 }
@@ -196,11 +209,11 @@ function clearInput() {
 }
 
 async function deleteHistory(item) {
-  history.value = await removeSearchHistoryItem(item)
+  await removeSearchHistoryItem(item)
 }
 
 async function clearAllHistory() {
-  history.value = await clearSearchHistory()
+  await clearSearchHistory()
 }
 
 function isImeComposing(event) {
@@ -286,6 +299,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (loadedOnce && chrome.runtime?.id) chrome.storage.onChanged.removeListener(onHistoryChanged)
   clearTimeout(suggestTimer)
   shield.onBlur()
   document.removeEventListener('pointerdown', onDocPointerDown, true)

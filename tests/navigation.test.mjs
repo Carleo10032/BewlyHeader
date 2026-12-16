@@ -17,6 +17,7 @@ async function createFixture(
     url = 'https://www.bilibili.com/',
     initial = {},
     initialLocal = {},
+    sharedLocal,
     cookie = '',
     apiResponses = {},
   } = {},
@@ -33,7 +34,10 @@ async function createFixture(
   const manifest = JSON.parse(read('manifest.json'))
   const listeners = []
   const values = { ...defaults, ...initial }
-  const localStore = { bewly_search_history: ['鬼畜', '教程'], ...initialLocal }
+  const localStore = sharedLocal?.values ?? { bewly_search_history: ['鬼畜', '教程'], ...initialLocal }
+  const localTabs = sharedLocal?.tabs ?? new Set()
+  localTabs.add(listeners)
+  t.after(() => localTabs.delete(listeners))
   const apiCalls = []
 
   window.matchMedia = () => ({
@@ -93,7 +97,7 @@ async function createFixture(
           const diff = Object.fromEntries(
             Object.entries(cloned).map(([k, newValue]) => [k, { newValue }]),
           )
-          listeners.forEach(fn => fn(diff, 'local'))
+          for (const tab of localTabs) tab.forEach(fn => fn(structuredClone(diff), 'local'))
           cb?.()
         },
       },
@@ -348,6 +352,12 @@ test('popup renders 3 tabs and updates settings including item ordering and site
 
   const tabs = [...fx.document.querySelectorAll('[role="tab"]')]
   assert.equal(tabs.length, 3)
+
+  const preview = [...fx.document.querySelectorAll('.option-card')]
+    .find(row => row.textContent.includes('禁止悬停预览')).querySelector('input')
+  assert.equal(preview.checked, false)
+  preview.click()
+  assert.equal(fx.values.disableHoverPreview, true)
 
   // Switch to items tab
   tabs[1].click()
@@ -825,4 +835,139 @@ test('search pages keep one search box without hiding tabs, filters or results',
   await tick()
   assert.ok(!topInput())
   assert.ok(visible('.search-header > .search-input'))
+})
+
+test('search history mirrors deletes, clears and new searches across open tabs', async t => {
+  const sharedLocal = { values: { bewly_search_history: ['教程', '音乐'] }, tabs: new Set() }
+  const a = await createFixture(t, { sharedLocal, initial: { openInNewTab: true } })
+  const b = await createFixture(t, { sharedLocal, url: 'https://www.bilibili.com/video/BV1xx411c7mD' })
+  a.window.open = () => {}
+  const root = fx => fx.document.getElementById('bewly-header-v3-host').shadowRoot
+  const input = fx => root(fx).querySelector('.bh-search-input')
+  const labels = fx => [...root(fx).querySelectorAll('.bh-history-label')].map(el => el.textContent)
+  input(a).focus()
+  input(b).focus()
+  await tick()
+  assert.deepEqual(labels(b), ['教程', '音乐'])
+  root(a).querySelector('.bh-history-del').click()
+  await tick()
+  assert.deepEqual(labels(b), ['音乐'])
+  root(a).querySelector('.bh-text-btn').click()
+  await tick()
+  assert.deepEqual(labels(a), [])
+  assert.deepEqual(labels(b), [])
+  input(b).blur()
+  input(a).value = '新搜索'
+  input(a).dispatchEvent(new a.window.Event('input'))
+  input(a).dispatchEvent(new a.window.KeyboardEvent('keydown', { key: 'Enter' }))
+  await tick()
+  input(b).focus()
+  await tick()
+  assert.deepEqual(labels(b), ['新搜索'])
+})
+
+test('a delayed first history read cannot undo a clear from another tab', async t => {
+  const fx = await createFixture(t)
+  const local = fx.window.chrome.storage.local
+  const get = local.get
+  let finishRead
+  local.get = (defs, cb) => {
+    if (!('bewly_search_history' in defs)) return get(defs, cb)
+    get(defs, snapshot => { finishRead = () => cb(snapshot) })
+  }
+  const shadow = fx.document.getElementById('bewly-header-v3-host').shadowRoot
+  shadow.querySelector('.bh-search-input').focus()
+  local.set({ bewly_search_history: [] })
+  finishRead()
+  await tick()
+  assert.ok(shadow.querySelector('.bh-search-panel'))
+  assert.equal(shadow.querySelector('.bh-history-tags'), null)
+})
+
+test('feed card preview interception only applies to enabled home and search pages', async t => {
+  for (const [url, supported] of [
+    ['https://www.bilibili.com/', true],
+    ['https://search.bilibili.com/all?keyword=music', true],
+    ['https://www.bilibili.com/video/BV1xx411c7mD/', false],
+  ]) {
+    const { document, window, setSync } = await createFixture(t, { url })
+    const card = document.createElement('a')
+    card.href = '//www.bilibili.com/video/BV1xx411c7mD/'
+    card.innerHTML = '<div class="bili-video-card__image"><div class="bili-video-card__image--wrap"><button class="bili-watch-later--pip"></button></div></div>'
+    const layer = card.querySelector('.bili-video-card__image--wrap')
+    const button = card.querySelector('button')
+    let previews = 0
+    let controls = 0
+    let clicks = 0
+    layer.addEventListener('mouseenter', () => previews++)
+    button.addEventListener('mouseenter', () => controls++)
+    card.addEventListener('click', e => { clicks++; e.preventDefault() })
+    const enter = node => node.dispatchEvent(new window.MouseEvent('mouseenter'))
+    document.body.append(card)
+    enter(layer)
+    assert.equal(previews, 1)
+    await setSync({ disableHoverPreview: true })
+    const expected = supported ? 1 : 2
+    enter(layer)
+    assert.equal(previews, expected)
+    enter(button)
+    button.click()
+    layer.click()
+    assert.equal(controls, 1)
+    assert.equal(clicks, 2)
+    const extra = card.cloneNode(true)
+    document.body.append(extra)
+    const newLayer = extra.querySelector('.bili-video-card__image--wrap')
+    let extraCount = 0
+    newLayer.addEventListener('mouseenter', () => extraCount++)
+    enter(newLayer)
+    assert.equal(extraCount, supported ? 0 : 1)
+    await setSync({ enabled: false })
+    enter(layer)
+    assert.equal(previews, expected + 1)
+    await setSync({ enabled: true, disableHoverPreview: false })
+    enter(layer)
+    assert.equal(previews, expected + 2)
+  }
+})
+
+test('video sidebar preview switch leaves player, links and watch-later controls alone', async t => {
+  const { document, window, setSync } = await createFixture(t, {
+    url: 'https://www.bilibili.com/video/BV1xx411c7mD/',
+    initial: { disableHoverPreview: true },
+  })
+  const page = document.createElement('main')
+  page.innerHTML = '<div class="pic-box"><video></video></div><div class="rec-list"></div>'
+  document.body.append(page)
+  const enter = node => {
+    let received = false
+    const listener = () => { received = true }
+    node.addEventListener('mouseenter', listener)
+    node.dispatchEvent(new window.MouseEvent('mouseenter'))
+    node.removeEventListener('mouseenter', listener)
+    return received
+  }
+  assert.ok(enter(page.querySelector('video')))
+  assert.ok(enter(page.querySelector('.pic-box')))
+  for (const kind of ['video-page-card-small', 'video-page-operator-card-small']) {
+    const card = document.createElement('div')
+    card.className = kind
+    card.innerHTML = '<div class="card-box"><div class="pic-box"><a href="/video/BV1xx411c7mD/">视频</a><button class="watch-later-video"></button></div></div>'
+    page.querySelector('.rec-list').append(card)
+    const box = card.querySelector('.pic-box')
+    assert.equal(enter(box), false)
+    assert.ok(enter(box.querySelector('button')))
+    assert.ok(enter(box.querySelector('a')))
+    let clicks = 0
+    box.addEventListener('click', e => { clicks++; e.preventDefault() })
+    box.querySelector('a').click()
+    box.querySelector('button').click()
+    assert.equal(clicks, 2)
+    await setSync({ disableHoverPreview: false })
+    assert.ok(enter(box))
+    await setSync({ disableHoverPreview: true, enabledSites: ['search'] })
+    assert.ok(enter(box))
+    await setSync({ enabledSites: defaults.enabledSites })
+    assert.equal(enter(box), false)
+  }
 })

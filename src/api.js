@@ -13,7 +13,7 @@ const CACHE_TTL = {
 
 const memoryCache = new Map()
 const inflightRequests = new Map()
-const HISTORY_STORAGE_KEY = 'bewly_search_history'
+export const HISTORY_STORAGE_KEY = 'bewly_search_history'
 const USER_CACHE_KEY = 'bewly_user_cache'
 const DYNAMIC_BASELINE_PREFIX = 'bewly_dyn_baseline_'
 const MAX_SEARCH_HISTORY = 20

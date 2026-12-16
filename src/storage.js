@@ -47,6 +47,7 @@ export const defaults = {
   searchBarWidth: 22,
   hideRightText: false,
   hideFixedChannel: true,
+  disableHoverPreview: false,
   openInNewTab: false,
   itemOrder: [...ALL_ITEM_IDS],
   hiddenItems: ['blank1', 'blank4', 'game', 'mall', 'manga', 'download', 'vip'],
@@ -138,6 +139,7 @@ export function normalizeSettings(raw = {}) {
         ? searchBarWidth
         : defaults.searchBarWidth,
     hideRightText: typeof raw.hideRightText === 'boolean' ? raw.hideRightText : defaults.hideRightText,
+    disableHoverPreview: raw.disableHoverPreview === true,
     hideFixedChannel: typeof raw.hideFixedChannel === 'boolean' ? raw.hideFixedChannel : defaults.hideFixedChannel,
     openInNewTab: typeof raw.openInNewTab === 'boolean' ? raw.openInNewTab : defaults.openInNewTab,
     itemOrder: resolveItemOrder(raw),
