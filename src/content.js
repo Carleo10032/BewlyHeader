@@ -1,4 +1,5 @@
 import { createApp, reactive } from 'vue'
+import { installVideoReturn } from './videoReturn.js'
 import NavbarApp from './navbar/NavbarApp.vue'
 import navbarCss from './navbar/navbar.css'
 import { hasActualBanner, isSiteEnabled, resolveSiteContext } from './site.js'
@@ -57,6 +58,7 @@ function start() {
   let darkMedia = null
   let htmlAttrObserver = null
   let bannerTimer = null
+  let removeVideoReturn = null
 
   function stopBannerCheck() {
     clearTimeout(bannerTimer)
@@ -137,6 +139,7 @@ function start() {
     app = createApp(NavbarApp, { state })
     app.mount(mountPoint)
     mounted = true
+    if (site.isVideo) removeVideoReturn = installVideoReturn()
 
     syncTheme()
     syncFullscreen()
@@ -165,6 +168,8 @@ function start() {
   }
 
   function unmountNavbar() {
+    removeVideoReturn?.()
+    removeVideoReturn = null
     stopBannerCheck()
     document.removeEventListener('DOMContentLoaded', mountNavbar)
     document.removeEventListener('fullscreenchange', syncFullscreen)
