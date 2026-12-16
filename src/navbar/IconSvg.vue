@@ -179,6 +179,17 @@ defineProps({
     <path d="M7 7L17 17M17 7L7 17" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
   </svg>
 
+  <svg v-else-if="['profile', 'services', 'moon', 'logout'].includes(name)" :width="size" :height="size"
+    viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path v-if="name === 'profile'" d="M17 7.5a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM3 21a9 9 0 0 1 18 0" />
+    <template v-else-if="name === 'services'">
+      <path d="M10.4 2.9Q12 1 13.6 2.9L16 6l4.2 1.2q2.2.7 1 3L19 14l.3 4.6q0 2.6-2.5 2L12 19.3l-4.8 1.3q-2.5.6-2.5-2L5 14l-2.2-3.8q-1.2-2.3 1-3L8 6Z" />
+      <path fill="currentColor" stroke="none" d="m12 8 1.2 2.5 2.8.4-2 2 .5 2.8-2.5-1.3-2.5 1.3.5-2.8-2-2 2.8-.4Z" />
+    </template>
+    <path v-else-if="name === 'moon'" d="M11 2a10 10 0 1 0 11 11A10 10 0 0 1 11 2Z" />
+    <path v-else d="M17 5a9 9 0 1 0 0 14M10 12h12m-4-4 4 4-4 4" />
+  </svg>
+
   <svg v-else-if="name === 'chevron'" :width="size" :height="size" viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <path d="M6 9L12 15L18 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
   </svg>

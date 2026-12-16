@@ -1014,3 +1014,118 @@ test('prefilled searches suggest on focus, reopen after submission and clear to 
   assert.ok(root.querySelector('.bh-history-tags'))
   assert.equal(item(), null)
 })
+
+test('profile distinguishes senior members, regular LV6 and accounts gaining experience', async t => {
+  for (const [level, senior] of [[6, 1], [6, 0], [5, 0]]) {
+    const fx = await createFixture(t, {
+      cookie: 'DedeUserID=42',
+      apiResponses: {
+        '/x/web-interface/nav': { code: 0, data: {
+          isLogin: true, mid: 42, uname: '测试', face: 'https://i0.hdslb.com/bfs/face/test.jpg',
+          is_senior_member: senior, level_info: { current_level: level, current_exp: 100, next_exp: 200 },
+        } },
+      },
+    })
+    const root = fx.document.getElementById('bewly-header-v3-host').shadowRoot
+    root.querySelector('.bh-avatar-btn').parentElement.dispatchEvent(new fx.window.MouseEvent('mouseenter'))
+    await tick(250)
+    const panel = root.querySelector('.bh-user-panel')
+    assert.equal(panel.querySelector('.bh-level').getAttribute('aria-label'), 'LV' + level)
+    assert.equal(Boolean(panel.querySelector('.bh-senior')), Boolean(senior))
+    assert.equal(fx.localStore.bewly_user_cache.isSenior, Boolean(senior))
+    assert.equal(Boolean(panel.querySelector('.bh-exp-box')), level < 6)
+    assert.equal(panel.querySelectorAll('.bh-menu-row > svg:first-child').length, 5)
+    const [services, theme] = panel.querySelectorAll('button[aria-expanded]')
+    const openDrawer = '.bh-user-drawer:not([inert])'
+    assert.equal(panel.querySelector(openDrawer), null)
+    services.click()
+    await tick(5)
+    assert.equal(panel.querySelectorAll(openDrawer + ' a').length, 4)
+    theme.click()
+    await tick(5)
+    assert.equal(panel.querySelectorAll(openDrawer + ' a').length, 0)
+    panel.querySelectorAll(openDrawer + ' button')[2].click()
+    await tick(10)
+    assert.equal(fx.values.theme, 'dark')
+    assert.equal(panel.querySelector(openDrawer), null)
+  }
+})
+
+test('panel exits animate before removal and respect reduced motion', async t => {
+  const fx = await createFixture(t)
+  const root = fx.document.getElementById('bewly-header-v3-host').shadowRoot
+  let finish
+  fx.window.Element.prototype.animate = () => ({
+    finished: new Promise(resolve => { finish = resolve }),
+  })
+  const toggle = el => el.dispatchEvent(new fx.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  for (const selector of ['.bh-avatar-btn', '[title="消息"]', '.bh-nav-trigger:not(.bh-logo-trigger)']) {
+    const trigger = root.querySelector(selector)
+    toggle(trigger)
+    await tick(10)
+    const panel = root.querySelector('.bh-panel')
+    assert.ok(panel)
+    toggle(trigger)
+    await tick(10)
+    assert.ok(panel.isConnected && panel.inert)
+    assert.equal(panel.style.pointerEvents, 'none')
+    finish()
+    await tick(10)
+    assert.ok(!panel.isConnected)
+  }
+  fx.window.matchMedia = () => ({ matches: true })
+  const input = root.querySelector('.bh-search-input')
+  input.focus()
+  await tick(10)
+  assert.ok(root.querySelector('.bh-search-panel'))
+  input.blur()
+  await tick(10)
+  assert.equal(root.querySelector('.bh-search-panel'), null)
+})
+
+test('moving between triggers starts the old exit before opening the next panel', async t => {
+  const fx = await createFixture(t)
+  const root = fx.document.getElementById('bewly-header-v3-host').shadowRoot
+  const message = root.querySelector('[title="消息"]')
+  const history = root.querySelector('[title="历史"]')
+  let finish
+  fx.window.Element.prototype.animate = (_, options) => {
+    assert.equal(options.duration, 300)
+    assert.equal(options.easing, 'ease')
+    return { finished: new Promise(resolve => { finish = resolve }) }
+  }
+  message.dispatchEvent(new fx.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  await tick(10)
+  const old = root.querySelector('.bh-messages-panel')
+  message.parentElement.dispatchEvent(new fx.window.MouseEvent('mouseleave', { relatedTarget: history }))
+  history.parentElement.dispatchEvent(new fx.window.MouseEvent('mouseenter'))
+  await tick(165)
+  assert.ok(old.inert)
+  assert.equal(root.querySelector('.bh-feed-panel'), null)
+  await tick(95)
+  assert.ok(root.querySelector('.bh-feed-panel'))
+  assert.ok(old.isConnected)
+  finish()
+  await tick(10)
+  assert.ok(!old.isConnected)
+  assert.ok(root.querySelector('.bh-feed-panel'))
+})
+
+test('a brief detour outside the navbar keeps the same popover alive', async t => {
+  const fx = await createFixture(t)
+  const root = fx.document.getElementById('bewly-header-v3-host').shadowRoot
+  const trigger = root.querySelector('[title="消息"]')
+  const item = trigger.parentElement
+  trigger.dispatchEvent(new fx.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  await tick(10)
+  const panel = root.querySelector('.bh-messages-panel')
+  assert.ok(panel)
+  item.dispatchEvent(new fx.window.MouseEvent('mouseleave', { relatedTarget: fx.document.body }))
+  await tick(160)
+  item.dispatchEvent(new fx.window.MouseEvent('mouseenter'))
+  await tick(90)
+  assert.equal(root.querySelector('.bh-messages-panel'), panel)
+  item.dispatchEvent(new fx.window.MouseEvent('mouseleave'))
+  await tick(240)
+  assert.equal(root.querySelector('.bh-messages-panel'), null)
+})

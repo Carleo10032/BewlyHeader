@@ -14,7 +14,9 @@ export function clampPanelToViewport(panelEl, margin = 12) {
   if (rect.left + shift < margin) {
     shift = margin - rect.left
   }
+  shift = Math.round(shift)
   if (shift !== 0) {
-    panelEl.style.setProperty('--bh-shift-x', `${Math.round(shift)}px`)
+    panelEl.style.setProperty('--bh-shift-x', `${shift}px`)
   }
+  return shift
 }

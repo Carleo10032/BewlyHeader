@@ -7,7 +7,6 @@ import { CATEGORIES_EXTRA, CATEGORIES_PRIMARY, MESSAGE_LINKS, UPLOAD_LINKS } fro
 
 const props = defineProps({
   panel: { type: String, required: true },
-  align: { type: String, default: 'right' },
   user: { type: Object, required: true },
   unread: { type: Object, required: true },
   target: { type: String, default: '_self' },
@@ -59,7 +58,7 @@ const favPlayAllUrl = computed(() =>
 
 <template>
   <!-- 分区导航网格（原版彩色分区图标） -->
-  <div v-if="panel === 'categories'" class="bh-panel bh-categories-panel" :class="align === 'left' ? 'bh-panel-left' : 'bh-panel-right'">
+  <div v-if="panel === 'categories'" class="bh-panel bh-categories-panel">
     <CategoryIconsSprite />
     <div class="bh-cat-grid">
       <a
@@ -92,7 +91,7 @@ const favPlayAllUrl = computed(() =>
   </div>
 
   <!-- 直播：正在直播的关注 UP -->
-  <div v-else-if="panel === 'live'" class="bh-panel bh-live-panel" :class="align === 'left' ? 'bh-panel-left' : 'bh-panel-right'">
+  <div v-else-if="panel === 'live'" class="bh-panel bh-live-panel">
     <div class="bh-panel-head">
       <span class="bh-panel-title">正在直播</span>
       <button type="button" class="bh-icon-btn" title="刷新" aria-label="刷新直播列表" @click="emit('refresh', 'live')">
@@ -131,7 +130,7 @@ const favPlayAllUrl = computed(() =>
   </div>
 
   <!-- 消息 -->
-  <div v-else-if="panel === 'messages'" class="bh-panel bh-messages-panel" :class="align === 'left' ? 'bh-panel-left' : 'bh-panel-right'">
+  <div v-else-if="panel === 'messages'" class="bh-panel bh-messages-panel">
     <a
       v-for="item in MESSAGE_LINKS"
       :key="item.key"
@@ -147,7 +146,7 @@ const favPlayAllUrl = computed(() =>
   </div>
 
   <!-- 动态 -->
-  <div v-else-if="panel === 'dynamics'" class="bh-panel bh-feed-panel" :class="align === 'left' ? 'bh-panel-left' : 'bh-panel-right'">
+  <div v-else-if="panel === 'dynamics'" class="bh-panel bh-feed-panel">
     <div class="bh-panel-head">
       <div class="bh-panel-tabs">
         <button
@@ -229,7 +228,7 @@ const favPlayAllUrl = computed(() =>
   </div>
 
   <!-- 收藏（双栏收藏夹浏览器） -->
-  <div v-else-if="panel === 'favorites'" class="bh-panel bh-fav-panel" :class="align === 'left' ? 'bh-panel-left' : 'bh-panel-right'">
+  <div v-else-if="panel === 'favorites'" class="bh-panel bh-fav-panel">
     <div class="bh-panel-head">
       <span class="bh-panel-title">我的收藏</span>
       <button type="button" class="bh-icon-btn" title="刷新" aria-label="刷新收藏" @click="emit('refresh', 'favorites')">
@@ -288,7 +287,7 @@ const favPlayAllUrl = computed(() =>
   </div>
 
   <!-- 稍后再看 -->
-  <div v-else-if="panel === 'watchlater'" class="bh-panel bh-feed-panel" :class="align === 'left' ? 'bh-panel-left' : 'bh-panel-right'">
+  <div v-else-if="panel === 'watchlater'" class="bh-panel bh-feed-panel">
     <div class="bh-panel-head">
       <span class="bh-panel-title">稍后再看（{{ watchlater.length }}）</span>
       <button type="button" class="bh-icon-btn" title="刷新" aria-label="刷新稍后再看" @click="emit('refresh', 'watchlater')">
@@ -344,7 +343,7 @@ const favPlayAllUrl = computed(() =>
   </div>
 
   <!-- 历史记录 -->
-  <div v-else-if="panel === 'history'" class="bh-panel bh-feed-panel" :class="align === 'left' ? 'bh-panel-left' : 'bh-panel-right'">
+  <div v-else-if="panel === 'history'" class="bh-panel bh-feed-panel">
     <div class="bh-panel-head">
       <input
         v-model="historyFilter"
@@ -404,7 +403,7 @@ const favPlayAllUrl = computed(() =>
   </div>
 
   <!-- 投稿菜单（贴近 B 站原版单行图文样式） -->
-  <div v-else-if="panel === 'upload'" class="bh-panel bh-upload-panel" :class="align === 'left' ? 'bh-panel-left' : 'bh-panel-right'">
+  <div v-else-if="panel === 'upload'" class="bh-panel bh-upload-panel">
     <div class="bh-upload-row">
       <a
         v-for="item in UPLOAD_LINKS"

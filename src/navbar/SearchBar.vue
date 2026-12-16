@@ -1,4 +1,5 @@
 <script setup>
+import { leavePanel } from './panelMotion.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import IconSvg from './IconSvg.vue'
 import { clampPanelToViewport } from './viewport.js'
@@ -359,76 +360,78 @@ onBeforeUnmount(() => {
       </button>
     </form>
 
-    <div v-if="showDropdown" ref="panelRef" class="bh-search-panel">
-      <div v-if="showSuggestions" class="bh-suggest-list">
-        <button
-          v-for="(item, idx) in suggestions"
-          :key="item.value"
-          type="button"
-          class="bh-suggest-item"
-          :class="{ 'is-active': idx === activeIndex }"
-          @mousedown.prevent
-          @click="submitSearch(item.value)"
-        >
-          <IconSvg name="search" :size="14" />
-          <span>
-            <template v-for="(part, pIdx) in splitHighlight(item.value, rawQuery)" :key="pIdx">
-              <span :class="{ 'bh-suggest-hl': part.match }">{{ part.text }}</span>
-            </template>
-          </span>
-        </button>
-      </div>
-
-      <template v-else>
-        <div v-if="history.length" class="bh-search-section">
-          <div class="bh-section-head">
-            <span class="bh-section-title">搜索历史</span>
-            <button type="button" class="bh-text-btn" @mousedown.prevent @click="clearAllHistory">清空</button>
-          </div>
-          <div class="bh-history-tags">
-            <span v-for="item in history" :key="item" class="bh-history-tag">
-              <button
-                type="button"
-                class="bh-history-btn"
-                @mousedown.prevent
-                @click="submitSearch(item)"
-              >
-                <span class="bh-history-label">{{ item }}</span>
-              </button>
-              <button
-                type="button"
-                class="bh-history-del"
-                :aria-label="`删除搜索历史 ${item}`"
-                @mousedown.prevent
-                @click="deleteHistory(item)"
-              >
-                ×
-              </button>
+    <Transition :css="false" @leave="leavePanel">
+      <div v-if="showDropdown" ref="panelRef" class="bh-search-panel">
+        <div v-if="showSuggestions" class="bh-suggest-list">
+          <button
+            v-for="(item, idx) in suggestions"
+            :key="item.value"
+            type="button"
+            class="bh-suggest-item"
+            :class="{ 'is-active': idx === activeIndex }"
+            @mousedown.prevent
+            @click="submitSearch(item.value)"
+          >
+            <IconSvg name="search" :size="14" />
+            <span>
+              <template v-for="(part, pIdx) in splitHighlight(item.value, rawQuery)" :key="pIdx">
+                <span :class="{ 'bh-suggest-hl': part.match }">{{ part.text }}</span>
+              </template>
             </span>
-          </div>
+          </button>
         </div>
 
-        <div class="bh-search-section">
-          <div class="bh-section-head">
-            <span class="bh-section-title">bilibili 热搜</span>
+        <template v-else>
+          <div v-if="history.length" class="bh-search-section">
+            <div class="bh-section-head">
+              <span class="bh-section-title">搜索历史</span>
+              <button type="button" class="bh-text-btn" @mousedown.prevent @click="clearAllHistory">清空</button>
+            </div>
+            <div class="bh-history-tags">
+              <span v-for="item in history" :key="item" class="bh-history-tag">
+                <button
+                  type="button"
+                  class="bh-history-btn"
+                  @mousedown.prevent
+                  @click="submitSearch(item)"
+                >
+                  <span class="bh-history-label">{{ item }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="bh-history-del"
+                  :aria-label="`删除搜索历史 ${item}`"
+                  @mousedown.prevent
+                  @click="deleteHistory(item)"
+                >
+                  ×
+                </button>
+              </span>
+            </div>
           </div>
-          <div v-if="loadingHot && !hotList.length" class="bh-state-box">正在加载热搜...</div>
-          <div v-else-if="hotList.length" class="bh-trending-grid">
-            <button
-              v-for="item in hotList"
-              :key="item.keyword + item.rank"
-              type="button"
-              class="bh-trending-item"
-              @mousedown.prevent
-              @click="submitSearch(item.keyword)"
-            >
-              <span class="bh-rank" :class="{ 'is-top': item.rank <= 3 }">{{ item.rank }}</span>
-              <span class="bh-trending-text">{{ item.showName }}</span>
-            </button>
+
+          <div class="bh-search-section">
+            <div class="bh-section-head">
+              <span class="bh-section-title">bilibili 热搜</span>
+            </div>
+            <div v-if="loadingHot && !hotList.length" class="bh-state-box">正在加载热搜...</div>
+            <div v-else-if="hotList.length" class="bh-trending-grid">
+              <button
+                v-for="item in hotList"
+                :key="item.keyword + item.rank"
+                type="button"
+                class="bh-trending-item"
+                @mousedown.prevent
+                @click="submitSearch(item.keyword)"
+              >
+                <span class="bh-rank" :class="{ 'is-top': item.rank <= 3 }">{{ item.rank }}</span>
+                <span class="bh-trending-text">{{ item.showName }}</span>
+              </button>
+            </div>
+            <div v-else class="bh-state-box">暂无热搜数据</div>
           </div>
-          <div v-else class="bh-state-box">暂无热搜数据</div>
-        </div>
-      </template>
-    </div>
+        </template>
+      </div>
+    </Transition>
   </div>
 </template>

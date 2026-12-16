@@ -8,7 +8,11 @@ const components = {
   name: 'vue-sfc',
   setup(builder) {
     builder.onLoad({ filter: /\.vue$/ }, ({ path }) => {
-      const { descriptor, errors } = parse(readFileSync(path, 'utf8'), { filename: path })
+      // Root comments turn conditional popovers into fragments, skipping Vue leave hooks.
+      const { descriptor, errors } = parse(readFileSync(path, 'utf8'), {
+        filename: path,
+        templateParseOptions: { comments: false },
+      })
       if (errors.length) throw errors[0]
       const { content } = compileScript(descriptor, {
         id: basename(path, '.vue'),

@@ -1,4 +1,5 @@
 <script setup>
+import { leavePanel } from './panelMotion.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import IconSvg from './IconSvg.vue'
 import SearchBar from './SearchBar.vue'
@@ -31,7 +32,9 @@ const props = defineProps({
 })
 
 const BLANK_IDS = new Set(['blank1', 'blank2', 'blank3', 'blank4'])
-const POPUP_DELAY_MS = 200
+const OPEN_DELAY_MS = 200
+const CLOSE_DELAY_MS = 200
+const SWITCH_DELAY_MS = 130
 
 const headerRef = ref(null)
 const activePanel = ref(null)
@@ -69,6 +72,7 @@ const user = reactive({
   money: 0,
   bcoin: 0,
   level: 0,
+  isSenior: false,
   currentExp: 0,
   nextExp: 0,
   isVip: false,
@@ -130,10 +134,6 @@ const rootStyle = computed(() => ({
   '--bh-search-width': `${props.state.settings.searchBarWidth ?? 22}vw`,
 }))
 
-function panelAlign(index) {
-  return index < visibleItems.value.length / 2 ? 'left' : 'right'
-}
-
 function rightHref(id) {
   if (id === 'userInfo') {
     return user.isLogin ? `https://space.bilibili.com/${user.mid}` : 'https://passport.bilibili.com/login'
@@ -164,7 +164,11 @@ function cancelClose() {
 function clampOpenPanel() {
   nextTick(() => {
     const panelEl = headerRef.value?.querySelector?.('.bh-item.is-open .bh-panel')
-    if (panelEl) clampPanelToViewport(panelEl)
+    if (!panelEl) return
+    const shift = clampPanelToViewport(panelEl)
+    const item = panelEl.parentElement
+    item.style.setProperty('--bh-panel-width', panelEl.offsetWidth + 'px')
+    item.style.setProperty('--bh-panel-shift', (shift || 0) + 'px')
   })
 }
 
@@ -172,19 +176,24 @@ function setActivePanel(next) {
   if (activePanel.value === next) return
   if (next && !activePanel.value) {
     document.addEventListener('keydown', onKeydown)
+    window.addEventListener('resize', clampOpenPanel)
   } else if (!next && activePanel.value) {
     document.removeEventListener('keydown', onKeydown)
+    window.removeEventListener('resize', clampOpenPanel)
   }
   activePanel.value = next
   if (next) clampOpenPanel()
 }
 
-function scheduleClose() {
+function scheduleClose(event) {
   cancelOpen()
-  cancelClose()
+  // Passing over another trigger must not postpone the original panel's exit.
+  if (!activePanel.value || closeTimer !== null) return
+  const switching = event.relatedTarget?.closest?.('[data-bh-trigger]')
   closeTimer = setTimeout(() => {
+    closeTimer = null
     setActivePanel(null)
-  }, POPUP_DELAY_MS)
+  }, switching ? SWITCH_DELAY_MS : CLOSE_DELAY_MS)
 }
 
 function openPanelImmediate(id) {
@@ -196,8 +205,8 @@ function openPanelImmediate(id) {
 }
 
 function scheduleOpen(id) {
-  cancelClose()
   if (activePanel.value === id) {
+    cancelClose()
     cancelOpen()
     return
   }
@@ -205,7 +214,7 @@ function scheduleOpen(id) {
   openTimer = setTimeout(() => {
     openTimer = null
     openPanelImmediate(id)
-  }, POPUP_DELAY_MS)
+  }, OPEN_DELAY_MS)
 }
 
 function togglePanelByKey(id, event) {
@@ -441,6 +450,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   cancelOpen()
   cancelClose()
+  window.removeEventListener('resize', clampOpenPanel)
   document.removeEventListener('keydown', onKeydown)
   if (chrome.runtime?.id) {
     chrome.storage?.onChanged?.removeListener?.(onLocalStorageChange)
@@ -458,7 +468,7 @@ onBeforeUnmount(() => {
     <nav class="bh-bar">
       <div class="bh-pad bh-left-pad" aria-hidden="true"></div>
       <div class="bh-items">
-      <template v-for="(item, index) in visibleItems" :key="item.id">
+      <template v-for="item in visibleItems" :key="item.id">
         <!-- 弹性空白 1/2/3 -->
         <div v-if="item.kind === 'blank'" class="bh-blank" :data-blank="item.id" aria-hidden="true"></div>
 
@@ -473,7 +483,8 @@ onBeforeUnmount(() => {
           class="bh-item"
           :class="{ 'is-open': activePanel === item.id }"
           @mouseenter="item.hasPanel && scheduleOpen(item.id)"
-          @mouseleave="item.hasPanel && scheduleClose()"
+          :data-bh-trigger="item.hasPanel ? item.id : null"
+          @mouseleave="item.hasPanel && scheduleClose($event)"
         >
           <a
             class="bh-nav-trigger"
@@ -489,17 +500,18 @@ onBeforeUnmount(() => {
             <IconSvg v-if="item.hasPanel" name="chevron" :size="13" class="bh-caret" />
           </a>
 
-          <FeedPopovers
-            v-if="item.hasPanel && activePanel === item.id"
-            :panel="item.id"
-            :align="panelAlign(index)"
-            :user="user"
-            :unread="unread"
-            :target="linkTarget"
-            :loading="Boolean(panelLoading[item.id])"
-            :live-list="liveList"
-            @refresh="loadPanelData($event, true)"
-          />
+          <Transition :css="false" @leave="leavePanel">
+            <FeedPopovers
+              v-if="item.hasPanel && activePanel === item.id"
+              :panel="item.id"
+              :user="user"
+              :unread="unread"
+              :target="linkTarget"
+              :loading="Boolean(panelLoading[item.id])"
+              :live-list="liveList"
+              @refresh="loadPanelData($event, true)"
+            />
+          </Transition>
         </div>
 
         <!-- 图标功能项（头像/大会员/消息/动态/收藏/稍后再看/历史/投稿） -->
@@ -508,11 +520,13 @@ onBeforeUnmount(() => {
           class="bh-item"
           :class="{ 'is-open': activePanel === item.id }"
           @mouseenter="item.hasPanel && scheduleOpen(item.id)"
-          @mouseleave="item.hasPanel && scheduleClose()"
+          :data-bh-trigger="item.hasPanel ? item.id : null"
+          @mouseleave="item.hasPanel && scheduleClose($event)"
         >
           <a
             v-if="item.id === 'userInfo'"
             class="bh-avatar-btn"
+            :class="{ 'has-face': user.isLogin && user.face }"
             :href="rightHref('userInfo')"
             :target="user.isLogin ? linkTarget : '_self'"
             :title="user.isLogin ? user.uname : authResolving ? '' : '登录 B 站'"
@@ -555,35 +569,37 @@ onBeforeUnmount(() => {
             </span>
           </a>
 
-          <UserCard
-            v-if="item.id === 'userInfo' && activePanel === 'userInfo'"
-            :user="user"
-            :stat="stat"
-            :target="linkTarget"
-            :align="panelAlign(index)"
-          />
-          <FeedPopovers
-            v-else-if="item.hasPanel && activePanel === item.id"
-            :panel="item.id"
-            :align="panelAlign(index)"
-            :user="user"
-            :unread="unread"
-            :target="linkTarget"
-            :loading="Boolean(panelLoading[item.id])"
-            :dynamics-tab="dynamicsTab"
-            :dynamics="dynamics"
-            :fav-folders="favFolders"
-            :active-fav-id="activeFavId"
-            :fav-items="favItems"
-            :watchlater="watchlater"
-            :history="history"
-            :added-watch-later="addedWatchLater"
-            @change-dynamics-tab="onChangeDynamicsTab"
-            @select-fav-folder="onSelectFavFolder"
-            @refresh="loadPanelData($event, true)"
-            @add-watchlater="onAddWatchLater"
-            @remove-watchlater="onRemoveWatchLater"
-          />
+          <Transition :css="false" @leave="leavePanel">
+            <UserCard
+              v-if="item.id === 'userInfo' && activePanel === 'userInfo'"
+              :user="user"
+              :stat="stat"
+              :theme="state.settings.theme"
+              :dark="state.isDark"
+              :target="linkTarget"
+            />
+            <FeedPopovers
+              v-else-if="item.hasPanel && activePanel === item.id"
+              :panel="item.id"
+              :user="user"
+              :unread="unread"
+              :target="linkTarget"
+              :loading="Boolean(panelLoading[item.id])"
+              :dynamics-tab="dynamicsTab"
+              :dynamics="dynamics"
+              :fav-folders="favFolders"
+              :active-fav-id="activeFavId"
+              :fav-items="favItems"
+              :watchlater="watchlater"
+              :history="history"
+              :added-watch-later="addedWatchLater"
+              @change-dynamics-tab="onChangeDynamicsTab"
+              @select-fav-folder="onSelectFavFolder"
+              @refresh="loadPanelData($event, true)"
+              @add-watchlater="onAddWatchLater"
+              @remove-watchlater="onRemoveWatchLater"
+            />
+          </Transition>
         </div>
       </template>
       </div>
