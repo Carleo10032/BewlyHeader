@@ -74,3 +74,25 @@ test('install only reinjects navbar scripts on existing supported tabs', async (
     { target: { tabId: 42 }, files: ['hide.js', 'content.js'] },
   ])
 })
+
+test('skip only window unload registrations explicitly denied by the document policy', t => {
+  const { window } = new JSDOM('', { runScripts: 'outside-only' })
+  t.after(() => window.close())
+  const forwarded = []
+  window.addEventListener = function (type) { forwarded.push(type) }
+  window.eval(read('wheel.js'))
+  const handler = () => {}
+  window.addEventListener('unload', handler)
+  const policy = { features: () => [], allowsFeature: () => false }
+  window.document.featurePolicy = policy
+  window.addEventListener('unload', handler)
+  policy.features = () => ['unload']
+  window.addEventListener('unload', handler)
+  window.addEventListener('beforeunload', handler)
+  window.addEventListener('pagehide', handler)
+  window.addEventListener.call(window.document.body, 'unload', handler)
+  assert.deepEqual(forwarded, ['unload', 'unload', 'beforeunload', 'pagehide', 'unload'])
+  policy.allowsFeature = () => true
+  window.addEventListener('unload', handler)
+  assert.equal(forwarded.length, 6)
+})

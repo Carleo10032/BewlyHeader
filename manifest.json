@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BewlyHeader",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "轻量独立的 B 站自定义顶栏扩展：隐藏原生顶栏、零干扰原页面，提供可定制入口与原生级二级悬浮面板。",
   "permissions": [
     "storage",

@@ -14,7 +14,15 @@
   }
 
   window.addEventListener = function addEventListener(type, listener, ...rest) {
-    if (type === 'wheel' && (this == null || this === window) &&
+    const onWindow = this == null || this === window
+    // Chrome attributes blocked unload registrations to this forwarding call.
+    // Skip only when this document explicitly disallows the event.
+    if (onWindow && type === 'unload') {
+      const policy = document.permissionsPolicy ?? document.featurePolicy
+      if (policy?.features?.().includes('unload') &&
+          policy.allowsFeature?.('unload') === false) return
+    }
+    if (type === 'wheel' && onWindow &&
         typeof listener === 'function' && isWheelCounter()) {
       const options = rest[0]
       // Preserve inherited options, including capture, once and signal.
