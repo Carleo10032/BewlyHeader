@@ -156,10 +156,10 @@ function shouldUseProxyFirst(url) {
   }
 }
 
-async function fetchViaBackground(url, { method = 'GET', body, contentType } = {}) {
+async function fetchViaBackground(url, { method = 'GET', body, contentType, credentials = 'include' } = {}) {
   const result = await new Promise((resolve, reject) => {
     chrome.runtime.sendMessage(
-      { type: 'bewly-api', url, method, body, contentType },
+      { type: 'bewly-api', url, method, body, contentType, credentials },
       response => {
         if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message))
         else resolve(response)
@@ -170,10 +170,10 @@ async function fetchViaBackground(url, { method = 'GET', body, contentType } = {
   throw new Error(result?.status ? `HTTP ${result.status}` : 'Proxy request failed')
 }
 
-async function fetchDirect(url, { method = 'GET', body, contentType } = {}) {
+async function fetchDirect(url, { method = 'GET', body, contentType, credentials = 'include' } = {}) {
   const headers = { Accept: 'application/json, text/plain, */*' }
   if (contentType) headers['Content-Type'] = contentType
-  const init = { method, credentials: 'include', headers }
+  const init = { method, credentials, headers }
   if (body !== undefined && method !== 'GET' && method !== 'HEAD') init.body = body
   const response = await fetch(url, init)
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -182,9 +182,10 @@ async function fetchDirect(url, { method = 'GET', body, contentType } = {}) {
 
 export async function requestJson(url, options = {}) {
   const method = (options.method || 'GET').toUpperCase()
+  const requestKey = (options.credentials || 'include') + ':' + url
   const isDedupable = method === 'GET'
-  if (isDedupable && inflightRequests.has(url)) {
-    return inflightRequests.get(url)
+  if (isDedupable && inflightRequests.has(requestKey)) {
+    return inflightRequests.get(requestKey)
   }
 
   const run = async () => {
@@ -216,11 +217,11 @@ export async function requestJson(url, options = {}) {
 
   const promise = run()
   if (!isDedupable) return promise
-  inflightRequests.set(url, promise)
+  inflightRequests.set(requestKey, promise)
   try {
     return await promise
   } finally {
-    if (inflightRequests.get(url) === promise) inflightRequests.delete(url)
+    if (inflightRequests.get(requestKey) === promise) inflightRequests.delete(requestKey)
   }
 }
 
@@ -331,12 +332,16 @@ export async function markDynamicsRead(mid, latestBaseline = '') {
   }
 }
 
-export async function fetchSearchDefault() {
-  const key = 'searchDefault'
+function searchRequest(url, personalized) {
+  return requestJson(url, { credentials: personalized ? 'include' : 'omit' })
+}
+
+export async function fetchSearchDefault(personalized = true) {
+  const key = 'searchDefault:' + personalized
   const cached = readCache(key, CACHE_TTL.searchDefault)
   if (cached) return cached
   try {
-    const json = await requestJson('https://api.bilibili.com/x/web-interface/wbi/search/default')
+    const json = await searchRequest('https://api.bilibili.com/x/web-interface/wbi/search/default?web_location=333.337', personalized)
     const data = json?.data || {}
     return writeCache(key, {
       showName: data.show_name || '搜索视频、番剧或 UP 主',
@@ -348,36 +353,45 @@ export async function fetchSearchDefault() {
   }
 }
 
-export async function fetchHotSearch(force = false) {
-  const key = 'hotSearch'
-  if (!force) {
-    const cached = readCache(key, CACHE_TTL.hotSearch)
-    if (cached) return cached
-  }
+export async function fetchHotSearch(personalized = true) {
+  const key = 'hotSearch:' + personalized
+  const cached = readCache(key, CACHE_TTL.hotSearch)
+  if (cached) return cached
   let list = []
   try {
-    const json = await requestJson('https://api.bilibili.com/x/web-interface/wbi/search/square?limit=10')
+    const json = await searchRequest('https://api.bilibili.com/x/web-interface/wbi/search/square?limit=10&platform=web&web_location=333.337', personalized)
     list = json?.data?.trending?.list || []
   } catch {
-    const json = await requestJson('https://s.search.bilibili.com/main/hotword')
+    const json = await searchRequest('https://s.search.bilibili.com/main/hotword', personalized)
     list = json?.list || []
   }
   const items = list.slice(0, 10).map((item, index) => ({
     rank: index + 1,
     keyword: item.keyword || item.show_name || '',
     showName: item.show_name || item.keyword || '',
-    icon: normalizeImageUrl(item.icon || ''),
-    isHot: Boolean(item.icon && /hot|new|live/i.test(item.icon)) || index < 3,
   }))
   return writeCache(key, items)
 }
 
-export async function fetchSearchSuggest(term) {
+export async function fetchSearchSuggest(term, personalized = true) {
   const clean = (term || '').trim()
   if (!clean) return []
-  const url = `https://s.search.bilibili.com/main/suggest?term=${encodeURIComponent(clean)}&main_ver=v1&highlight=`
-  const json = await requestJson(url)
-  const tags = json?.result?.tag
+  const keyword = encodeURIComponent(clean)
+  let tags
+  try {
+    const json = await searchRequest(
+      `https://api.bilibili.com/x/web-interface/suggest?term=${keyword}&highlight=0&spmid=333.337&web_location=333.337`,
+      personalized,
+    )
+    if (json?.code !== 0 || json.data?.code !== 0) throw new Error('Suggestion request failed')
+    tags = json.data.result?.tag
+  } catch {
+    const json = await searchRequest(
+      `https://s.search.bilibili.com/main/suggest?term=${keyword}&main_ver=v1&highlight=`,
+      personalized,
+    )
+    tags = json?.result?.tag
+  }
   if (!Array.isArray(tags)) return []
   return tags.slice(0, 10).map(item => ({
     value: String(item.value || '').trim(),

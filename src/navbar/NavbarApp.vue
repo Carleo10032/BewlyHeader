@@ -474,7 +474,7 @@ onBeforeUnmount(() => {
 
         <!-- 搜索框 -->
         <div v-else-if="item.kind === 'search'" class="bh-search-slot">
-          <SearchBar :open-in-new-tab="state.settings.openInNewTab" :is-video-page="state.site.isVideo" />
+          <SearchBar :personalized="state.settings.personalizedSearch" :open-in-new-tab="state.settings.openInNewTab" :is-video-page="state.site.isVideo" />
         </div>
 
         <!-- 文本导航项（首页/分区/番剧/直播/排行榜等） -->

@@ -1,6 +1,6 @@
 <script setup>
 import { leavePanel } from './panelMotion.js'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import IconSvg from './IconSvg.vue'
 import { clampPanelToViewport } from './viewport.js'
 import { createKeyboardShield } from './keyboardShield.js'
@@ -16,6 +16,7 @@ import {
 } from '../api.js'
 
 const props = defineProps({
+  personalized: { type: Boolean, default: true },
   openInNewTab: { type: Boolean, default: false },
   isVideoPage: { type: Boolean, default: false },
 })
@@ -33,6 +34,7 @@ const defaultUrl = ref('')
 const history = ref([])
 const hotList = ref([])
 const suggestions = ref([])
+const displayedTerm = ref('')
 const activeIndex = ref(-1)
 const loadingHot = ref(false)
 
@@ -79,27 +81,44 @@ function onHistoryChanged(changes, area) {
   history.value = Array.isArray(next) ? next : []
 }
 
-async function ensureSearchData() {
+function ensureSearchData() {
   if (loadedOnce) return
   loadedOnce = true
-  loadingHot.value = true
   // 先订阅再读取，避免首次读取的旧快照覆盖其他标签页刚清空的记录。
   chrome.storage.onChanged.addListener(onHistoryChanged)
   getSearchHistory().then(list => {
     if (!historyChanged) history.value = list
   }).catch(() => {})
-  const [hot, def] = await Promise.allSettled([
-    fetchHotSearch(),
-    fetchSearchDefault(),
-  ])
-  if (hot.status === 'fulfilled') hotList.value = hot.value
-  if (def.status === 'fulfilled' && def.value) {
-    placeholder.value = def.value.showName || placeholder.value
-    defaultKeyword.value = def.value.keyword || ''
-    defaultUrl.value = normalizeDirectUrl(def.value.url)
-  }
+  loadDefault()
+  loadHot()
+}
+
+async function loadDefault() {
+  const mode = props.personalized
+  const def = await fetchSearchDefault(mode)
+  if (mode !== props.personalized) return
+  placeholder.value = def.showName
+  defaultKeyword.value = def.keyword
+  defaultUrl.value = normalizeDirectUrl(def.url)
+}
+
+async function loadHot() {
+  const mode = props.personalized
+  loadingHot.value = true
+  const list = await fetchHotSearch(mode).catch(() => [])
+  if (mode !== props.personalized) return
+  hotList.value = list
   loadingHot.value = false
 }
+
+watch(() => props.personalized, () => {
+  placeholder.value = '搜索视频、番剧或 UP 主'
+  defaultKeyword.value = defaultUrl.value = ''
+  hotList.value = []
+  loadDefault()
+  if (loadedOnce) loadHot()
+  if (focused.value) updateSuggestions(0)
+})
 
 function clampDropdown() {
   nextTick(() => {
@@ -108,11 +127,9 @@ function clampDropdown() {
 }
 
 function showPanel() {
-  if (!focused.value) {
-    focused.value = true
-    document.addEventListener('pointerdown', onDocPointerDown, true)
-    clampDropdown()
-  }
+  focused.value = true
+  document.addEventListener('pointerdown', onDocPointerDown, true)
+  clampDropdown()
   ensureSearchData()
 }
 
@@ -123,10 +140,13 @@ function openFocus() {
   updateSuggestions(0)
 }
 
-function resetSuggestions() {
+function resetSuggestions(keepDisplayed = false) {
   clearTimeout(suggestTimer)
   suggestSeq += 1
-  suggestions.value = []
+  if (!keepDisplayed) {
+    displayedTerm.value = ''
+    suggestions.value = []
+  }
   activeIndex.value = -1
 }
 
@@ -141,28 +161,25 @@ function closePanel() {
 function onInput(event) {
   if (event.isComposing) return
   if (!focused.value) showPanel()
-  updateSuggestions(180)
+  updateSuggestions(180, true)
 }
 
-function updateSuggestions(delay) {
-  resetSuggestions()
+function updateSuggestions(delay, keepDisplayed = false) {
   rawQuery.value = query.value
   const term = rawQuery.value.trim()
+  // 等待新结果期间保留原面板，避免重新触发展开动画。
+  resetSuggestions(keepDisplayed && Boolean(term))
   if (!term) {
     clampDropdown()
     return
   }
   const seq = suggestSeq
   suggestTimer = setTimeout(async () => {
-    try {
-      const list = await fetchSearchSuggest(term)
-      if (suggestSeq === seq && rawQuery.value.trim() === term) {
-        suggestions.value = list
-        if (list.length) clampDropdown()
-      }
-    } catch {
-      if (suggestSeq === seq) suggestions.value = []
-    }
+    const list = await fetchSearchSuggest(term, props.personalized).catch(() => [])
+    if (suggestSeq !== seq) return
+    displayedTerm.value = term
+    suggestions.value = list
+    if (list.length) clampDropdown()
   }, delay)
 }
 
@@ -257,7 +274,7 @@ function onInputKeydown(event) {
     return
   }
 
-  if (!suggestions.value.length) return
+  if (pending.value || !suggestions.value.length) return
 
   if (event.key === 'ArrowDown') {
     event.preventDefault()
@@ -293,24 +310,13 @@ function onDocPointerDown(event) {
   }
 }
 
-const hasQuery = computed(() => rawQuery.value.trim().length > 0)
-const showSuggestions = computed(() => hasQuery.value && suggestions.value.length > 0)
-// 原版行为：输入关键词但无联想结果时收起面板，不回显历史与热搜
-const showDropdown = computed(() => focused.value && (!hasQuery.value || suggestions.value.length > 0))
+const pending = computed(() => displayedTerm.value !== rawQuery.value.trim())
+const showDropdown = computed(() => focused.value && (!displayedTerm.value || suggestions.value.length > 0))
 
 onMounted(() => {
   readInitialKeyword()
-  const loadDef = () => {
-    fetchSearchDefault()
-      .then(def => {
-        if (def?.showName) placeholder.value = def.showName
-        if (def?.keyword) defaultKeyword.value = def.keyword
-        if (def?.url) defaultUrl.value = normalizeDirectUrl(def.url)
-      })
-      .catch(() => {})
-  }
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(loadDef)
-  else setTimeout(loadDef, 300)
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(loadDefault)
+  else setTimeout(loadDefault, 300)
 })
 
 onBeforeUnmount(() => {
@@ -361,8 +367,8 @@ onBeforeUnmount(() => {
     </form>
 
     <Transition :css="false" @leave="leavePanel">
-      <div v-if="showDropdown" ref="panelRef" class="bh-search-panel">
-        <div v-if="showSuggestions" class="bh-suggest-list">
+      <div v-if="showDropdown" ref="panelRef" class="bh-search-panel" :aria-busy="pending">
+        <div v-if="suggestions.length" class="bh-suggest-list" :inert="pending">
           <button
             v-for="(item, idx) in suggestions"
             :key="item.value"
@@ -374,7 +380,7 @@ onBeforeUnmount(() => {
           >
             <IconSvg name="search" :size="14" />
             <span>
-              <template v-for="(part, pIdx) in splitHighlight(item.value, rawQuery)" :key="pIdx">
+              <template v-for="(part, pIdx) in splitHighlight(item.value, displayedTerm)" :key="pIdx">
                 <span :class="{ 'bh-suggest-hl': part.match }">{{ part.text }}</span>
               </template>
             </span>
@@ -382,7 +388,7 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-else>
-          <div v-if="history.length" class="bh-search-section">
+          <div v-if="history.length" class="bh-search-section" :inert="pending">
             <div class="bh-section-head">
               <span class="bh-section-title">搜索历史</span>
               <button type="button" class="bh-text-btn" @mousedown.prevent @click="clearAllHistory">清空</button>
@@ -410,7 +416,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="bh-search-section">
+          <div class="bh-search-section" :inert="pending">
             <div class="bh-section-head">
               <span class="bh-section-title">bilibili 热搜</span>
             </div>

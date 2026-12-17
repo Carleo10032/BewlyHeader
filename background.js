@@ -49,7 +49,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (contentType) headers['Content-Type'] = contentType
       const init = {
         method,
-        credentials: 'include',
+        credentials: message.credentials === 'omit' ? 'omit' : 'include',
         headers,
       }
       if (body !== undefined && method !== 'GET' && method !== 'HEAD') {

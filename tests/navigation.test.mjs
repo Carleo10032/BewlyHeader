@@ -702,9 +702,11 @@ test('search bar isolates keyboard events from player, guards IME/repeat, and fo
           url: '//www.bilibili.com/video/BV1default',
         },
       },
-      '/main/suggest': {
-        result: {
-          tag: [{ value: '原神' }, { value: '原神音乐' }, { value: '原神剧情' }],
+      '/web-interface/suggest': {
+        code: 0,
+        data: {
+          code: 0,
+          result: { tag: [{ value: '原神' }, { value: '原神音乐' }, { value: '原神剧情' }] },
         },
       },
     },
@@ -901,6 +903,70 @@ test('legacy settings cannot block native card previews after upgrade', async t 
     layer.dispatchEvent(new window.MouseEvent('mouseenter'))
     assert.ok(received, url)
   }
+})
+
+test('search keeps the same panel through typing and clearing, hiding only on confirmed empty results', async t => {
+  const fx = await createFixture(t)
+  const root = fx.document.getElementById('bewly-header-v3-host').shadowRoot
+  const input = root.querySelector('.bh-search-input')
+  const panel = () => root.querySelector('.bh-search-panel')
+  const type = text => {
+    input.value = text
+    input.dispatchEvent(new fx.window.Event('input'))
+  }
+  fx.window.fetch = async url => {
+    const term = new URL(url).searchParams.get('term')
+    const tag = term === 'none' ? [] : [{ value: term + '推荐' }]
+    return { ok: true, json: async () => ({ code: 0, data: { code: 0, result: { tag } } }) }
+  }
+  input.focus()
+  await tick()
+  const initial = panel()
+  assert.ok(initial)
+  for (const term of ['音', '音乐']) {
+    type(term)
+    await tick()
+    assert.equal(panel(), initial)
+    assert.equal(initial.getAttribute('aria-busy'), 'true')
+    input.dispatchEvent(new fx.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+    assert.equal(input.value, term)
+    await tick(200)
+    assert.equal(panel(), initial)
+    assert.equal(initial.textContent.trim(), term + '推荐')
+  }
+  type('')
+  await tick()
+  assert.equal(panel(), initial)
+  assert.ok(initial.querySelector('.bh-history-tags'))
+  type('none')
+  await tick(220)
+  assert.equal(panel(), null)
+})
+
+test('switching search personalization isolates requests and ignores late signed-in results', async t => {
+  const fx = await createFixture(t, { url: 'https://search.bilibili.com/all?keyword=music' })
+  const root = fx.document.getElementById('bewly-header-v3-host').shadowRoot
+  const calls = []
+  let finish
+  const slow = new Promise(resolve => { finish = resolve })
+  fx.window.fetch = async (url, { credentials }) => {
+    const endpoint = new URL(url).pathname.split('/').pop()
+    calls.push(endpoint + ':' + credentials)
+    if (endpoint === 'suggest' && credentials === 'include') await slow
+    const data = { code: 0, show_name: credentials, result: { tag: [{ value: credentials }] } }
+    return { ok: true, json: async () => ({ code: 0, data }) }
+  }
+  root.querySelector('.bh-search-input').focus()
+  await tick(40)
+  assert.ok(calls.includes('suggest:include'))
+  await fx.setSync({ personalizedSearch: false })
+  await tick(60)
+  for (const key of ['default', 'square', 'suggest']) assert.ok(calls.includes(key + ':omit'), key)
+  assert.equal(root.querySelector('.bh-suggest-item').textContent.trim(), 'omit')
+  finish()
+  await tick()
+  assert.equal(root.querySelector('.bh-suggest-item').textContent.trim(), 'omit')
+  assert.equal(root.querySelector('.bh-search-input').placeholder, 'omit')
 })
 
 test('prefilled searches suggest on focus, reopen after submission and clear to history', async t => {
