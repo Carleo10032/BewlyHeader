@@ -402,7 +402,8 @@
   box-sizing: border-box;
   translate: var(--bh-shift-x, 0px) 0;
   transform-origin: top center;
-  animation: bh-pop-in 300ms ease both;
+  will-change: transform, opacity;
+  animation: bh-pop-in 240ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 
 .bh-search-section + .bh-search-section {
@@ -691,18 +692,25 @@
 }
 
 .bh-avatar-img {
-  width: 100%;
-  height: 100%;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 80px;
+  height: 80px;
+  margin: -40px 0 0 -40px;
   object-fit: cover;
   border-radius: 50%;
   display: block;
   pointer-events: none;
-  box-shadow: 0 0 0 1px var(--bh-surface);
-  transition: transform 350ms ease;
+  box-shadow: 0 0 0 2px var(--bh-surface);
+  transform: translate3d(0, 0, 0) scale(0.475);
+  will-change: transform;
+  transition: transform 280ms cubic-bezier(0.25, 0.25, 0.2, 1);
 }
 
 .bh-item.is-open .bh-avatar-img {
-  transform: translate(var(--bh-panel-shift, 0px), calc(var(--bh-height) / 2 + var(--bh-panel-gap))) scale(2.1);
+  pointer-events: auto;
+  transform: translate3d(var(--bh-panel-shift, 0px), calc(var(--bh-height) / 2 + var(--bh-panel-gap)), 0) scale(1);
 }
 
 .bh-avatar-login {
@@ -766,7 +774,8 @@
   z-index: 10030;
   left: 50%;
   translate: calc(-50% + var(--bh-shift-x, 0px)) 0;
-  animation: bh-pop-in 300ms ease both;
+  will-change: transform, opacity;
+  animation: bh-pop-in 240ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 
 /* Invisible hover bridge so moving from trigger to panel never drops hover */

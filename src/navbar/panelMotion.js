@@ -7,11 +7,18 @@ export function leavePanel(el, done) {
   }
   el.inert = true
   el.style.pointerEvents = 'none'
-  // Freeze a partially entered panel so a quick exit never flashes to full opacity.
-  for (const animation of el.getAnimations?.() ?? []) {
-    if (animation.animationName === 'bh-pop-in') animation.pause()
+  // Capture current state and drop the CSS animation so exit runs as a single compositor animation.
+  const style = window.getComputedStyle?.(el)
+  const start = {
+    opacity: style?.opacity || '1',
+    transform: style?.transform && style.transform !== 'none' ? style.transform : 'translateY(0)',
   }
+  el.style.animation = 'none'
   const end = { opacity: 0, transform: 'translateY(-5px)' }
-  const animation = el.animate([{}, end], { duration: 300, easing: 'ease', fill: 'forwards' })
+  const animation = el.animate([start, end], {
+    duration: 220,
+    easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)',
+    fill: 'forwards',
+  })
   animation.finished.then(done, done)
 }

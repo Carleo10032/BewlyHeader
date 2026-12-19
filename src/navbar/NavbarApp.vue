@@ -529,7 +529,7 @@ onBeforeUnmount(() => {
             :class="{ 'has-face': user.isLogin && user.face }"
             :href="rightHref('userInfo')"
             :target="user.isLogin ? linkTarget : '_self'"
-            :title="user.isLogin ? user.uname : authResolving ? '' : '登录 B 站'"
+            :aria-label="user.isLogin ? user.uname : authResolving ? null : '登录 B 站'"
             @keydown="togglePanelByKey('userInfo', $event)"
           >
             <img v-if="user.isLogin && user.face" class="bh-avatar-img" :src="user.face" :alt="user.uname" referrerpolicy="no-referrer" />
@@ -543,7 +543,7 @@ onBeforeUnmount(() => {
             :class="{ 'is-icon-only': state.settings.hideRightText }"
             :href="rightHref('upload')"
             :target="linkTarget"
-            title="投稿"
+            aria-label="投稿"
             @keydown="togglePanelByKey('upload', $event)"
           >
             <IconSvg name="upload" :size="16" />
@@ -556,7 +556,7 @@ onBeforeUnmount(() => {
             :class="{ 'is-icon-only': state.settings.hideRightText }"
             :href="rightHref(item.id)"
             :target="linkTarget"
-            :title="item.label"
+            :aria-label="item.label"
             @click="item.id === 'dynamics' && onDynamicsRead()"
             @keydown="item.hasPanel && togglePanelByKey(item.id, $event)"
           >

@@ -1056,7 +1056,7 @@ test('panel exits animate before removal and respect reduced motion', async t =>
     finished: new Promise(resolve => { finish = resolve }),
   })
   const toggle = el => el.dispatchEvent(new fx.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
-  for (const selector of ['.bh-avatar-btn', '[title="消息"]', '.bh-nav-trigger:not(.bh-logo-trigger)']) {
+  for (const selector of ['.bh-avatar-btn', '[aria-label="消息"]', '.bh-nav-trigger:not(.bh-logo-trigger)']) {
     const trigger = root.querySelector(selector)
     toggle(trigger)
     await tick(10)
@@ -1083,12 +1083,12 @@ test('panel exits animate before removal and respect reduced motion', async t =>
 test('moving between triggers starts the old exit before opening the next panel', async t => {
   const fx = await createFixture(t)
   const root = fx.document.getElementById('bewly-header-v3-host').shadowRoot
-  const message = root.querySelector('[title="消息"]')
-  const history = root.querySelector('[title="历史"]')
+  const message = root.querySelector('[aria-label="消息"]')
+  const history = root.querySelector('[aria-label="历史"]')
   let finish
   fx.window.Element.prototype.animate = (_, options) => {
-    assert.equal(options.duration, 300)
-    assert.equal(options.easing, 'ease')
+    assert.equal(options.duration, 220)
+    assert.equal(options.easing, 'cubic-bezier(0.22, 0.61, 0.36, 1)')
     return { finished: new Promise(resolve => { finish = resolve }) }
   }
   message.dispatchEvent(new fx.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
@@ -1111,7 +1111,7 @@ test('moving between triggers starts the old exit before opening the next panel'
 test('a brief detour outside the navbar keeps the same popover alive', async t => {
   const fx = await createFixture(t)
   const root = fx.document.getElementById('bewly-header-v3-host').shadowRoot
-  const trigger = root.querySelector('[title="消息"]')
+  const trigger = root.querySelector('[aria-label="消息"]')
   const item = trigger.parentElement
   trigger.dispatchEvent(new fx.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
   await tick(10)
@@ -1125,4 +1125,33 @@ test('a brief detour outside the navbar keeps the same popover alive', async t =
   item.dispatchEvent(new fx.window.MouseEvent('mouseleave'))
   await tick(240)
   assert.equal(root.querySelector('.bh-messages-panel'), null)
+})
+
+test('navbar triggers suppress native browser title tooltips while keeping accessible labels', async t => {
+  const fx = await createFixture(t, {
+    cookie: 'DedeUserID=42',
+    apiResponses: {
+      '/x/web-interface/nav': {
+        code: 0,
+        data: { isLogin: true, mid: 42, uname: 'Carleo', face: 'https://i0.hdslb.com/bfs/face/test.jpg' },
+      },
+    },
+  })
+  const root = fx.document.getElementById('bewly-header-v3-host').shadowRoot
+  const triggers = root.querySelectorAll('.bh-avatar-btn, .bh-upload-btn, .bh-right-trigger, .bh-nav-trigger')
+  assert.ok(triggers.length > 0)
+  for (const el of triggers) {
+    assert.equal(el.hasAttribute('title'), false, `Trigger ${el.className} should not set native title tooltip`)
+  }
+  assert.equal(root.querySelector('.bh-avatar-btn').getAttribute('aria-label'), 'Carleo')
+  assert.equal(root.querySelector('.bh-upload-btn').getAttribute('aria-label'), '投稿')
+  assert.ok(root.querySelector('.bh-right-trigger[aria-label="消息"]'))
+
+  // Expanded avatar image becomes clickable while open and stays non-blocking at rest
+  const avatarCss = read('src/navbar/navbar.css')
+  const avatarOpenRule = avatarCss.slice(
+    avatarCss.indexOf('.bh-item.is-open .bh-avatar-img'),
+    avatarCss.indexOf('.bh-avatar-login'),
+  )
+  assert.ok(avatarOpenRule.includes('pointer-events: auto'), 'Expanded avatar should accept clicks')
 })

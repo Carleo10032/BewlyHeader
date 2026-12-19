@@ -237,7 +237,7 @@ export async function fetchNavUser(force = false) {
     isLogin: Boolean(data.isLogin),
     mid: data.mid || 0,
     uname: data.uname || '',
-    face: normalizeImageUrl(data.face, '@96w_96h_1c.webp'),
+    face: normalizeImageUrl(data.face, '@160w_160h_1c.webp'),
     money: Number(data.money ?? 0),
     bcoin: Number(data.wallet?.bcoin_balance ?? 0),
     isSenior: Number(data.is_senior_member) === 1,
