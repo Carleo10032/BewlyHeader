@@ -60,7 +60,10 @@ async function onLogout() {
 <template>
   <div class="bh-panel bh-user-panel">
     <template v-if="user.isLogin">
-      <div class="bh-user-head" :class="{ 'has-face': user.face }">
+      <div class="bh-user-head">
+        <a v-if="user.face" class="bh-user-avatar-link" :href="spaceUrl" :target="target" :aria-label="user.uname">
+          <img class="bh-user-avatar" :src="user.face" :alt="user.uname" referrerpolicy="no-referrer" />
+        </a>
         <a class="bh-user-name" :href="spaceUrl" :target="target">{{ user.uname }}</a>
         <div class="bh-user-badges">
           <span v-if="user.isVip" class="bh-vip-pill">{{ user.vipLabel || '大会员' }}</span>

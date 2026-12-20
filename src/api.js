@@ -563,22 +563,6 @@ export async function fetchWatchLater(force = false) {
   return writeCache(key, items)
 }
 
-export async function addWatchLater(bvid) {
-  const csrf = getCsrfToken()
-  if (!csrf || !bvid) return false
-  const body = new URLSearchParams({ bvid, csrf }).toString()
-  const json = await requestJson('https://api.bilibili.com/x/v2/history/toview/add', {
-    method: 'POST',
-    body,
-    contentType: 'application/x-www-form-urlencoded',
-  })
-  if (json?.code === 0) {
-    clearApiCache('watchlater')
-    return true
-  }
-  return false
-}
-
 export async function removeWatchLater(aid) {
   const csrf = getCsrfToken()
   if (!csrf || !aid) return false

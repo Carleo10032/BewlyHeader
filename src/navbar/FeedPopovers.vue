@@ -19,14 +19,12 @@ const props = defineProps({
   watchlater: { type: Array, default: () => [] },
   history: { type: Array, default: () => [] },
   liveList: { type: Array, default: () => [] },
-  addedWatchLater: { type: Object, default: () => ({}) },
 })
 
 const emit = defineEmits([
   'change-dynamics-tab',
   'select-fav-folder',
   'refresh',
-  'add-watchlater',
   'remove-watchlater',
 ])
 
@@ -208,16 +206,6 @@ const favPlayAllUrl = computed(() =>
               <span>{{ item.pubTime }}</span>
             </div>
           </div>
-          <button
-            v-if="item.bvid"
-            type="button"
-            class="bh-card-action"
-            :title="addedWatchLater[item.bvid] ? '已加入稍后再看' : '加入稍后再看'"
-            :aria-label="addedWatchLater[item.bvid] ? '已加入稍后再看' : '加入稍后再看'"
-            @click.prevent.stop="emit('add-watchlater', item.bvid)"
-          >
-            <IconSvg :name="addedWatchLater[item.bvid] ? 'check' : 'plus'" :size="13" />
-          </button>
         </a>
       </div>
     </div>

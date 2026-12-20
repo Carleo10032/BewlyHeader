@@ -1,5 +1,5 @@
 <script setup>
-import { leavePanel, markPanelEnter } from './panelMotion.js'
+import { leavePanel } from './panelMotion.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import IconSvg from './IconSvg.vue'
 import SearchBar from './SearchBar.vue'
@@ -8,7 +8,6 @@ import FeedPopovers from './FeedPopovers.vue'
 import { clampPanelToViewport } from './viewport.js'
 import { LEFT_NAV_CONFIG, RIGHT_NAV_CONFIG } from './data.js'
 import {
-  addWatchLater,
   clearApiCache,
   dynamicBaselineKey,
   fetchDynamics,
@@ -62,7 +61,7 @@ const favItems = ref([])
 const watchlater = ref([])
 const history = ref([])
 const liveList = ref([])
-const addedWatchLater = reactive({})
+const removingWatchLater = new Set()
 
 const user = reactive({
   isLogin: false,
@@ -161,44 +160,14 @@ function cancelClose() {
   closeTimer = null
 }
 
-const USER_PANEL_WIDTH = 300
-const VIEWPORT_MARGIN = 12
-
-function setItemPanelVars(item, width, shift) {
-  const widthVal = `${width}px`
-  const shiftVal = `${shift || 0}px`
-  if (item.style.getPropertyValue('--bh-panel-width') !== widthVal) {
-    item.style.setProperty('--bh-panel-width', widthVal)
-  }
-  if (item.style.getPropertyValue('--bh-panel-shift') !== shiftVal) {
-    item.style.setProperty('--bh-panel-shift', shiftVal)
-  }
-}
-
-function prepareUserPanelPosition() {
-  const item = headerRef.value?.querySelector?.('.bh-item[data-bh-trigger="userInfo"]')
-  if (!item || typeof item.getBoundingClientRect !== 'function') return false
-  const vw = window.innerWidth || document.documentElement?.clientWidth || 0
-  const rect = item.getBoundingClientRect()
-  if (!vw || !rect.width) return false
-  const width = Math.min(USER_PANEL_WIDTH, Math.max(0, vw - VIEWPORT_MARGIN * 2))
-  const center = rect.left + rect.width / 2
-  let shift = 0
-  const right = center + width / 2
-  const left = center - width / 2
-  if (right > vw - VIEWPORT_MARGIN) shift = vw - VIEWPORT_MARGIN - right
-  if (left + shift < VIEWPORT_MARGIN) shift = VIEWPORT_MARGIN - left
-  setItemPanelVars(item, width, Math.round(shift))
-  return true
-}
-
 function clampOpenPanel() {
   nextTick(() => {
     const panelEl = headerRef.value?.querySelector?.('.bh-item.is-open .bh-panel')
     if (!panelEl) return
-    const width = panelEl.offsetWidth
     const shift = clampPanelToViewport(panelEl)
-    setItemPanelVars(panelEl.parentElement, width || panelEl.offsetWidth, shift)
+    const item = panelEl.parentElement
+    item.style.setProperty('--bh-panel-width', panelEl.offsetWidth + 'px')
+    item.style.setProperty('--bh-panel-shift', (shift || 0) + 'px')
   })
 }
 
@@ -211,9 +180,8 @@ function setActivePanel(next) {
     document.removeEventListener('keydown', onKeydown)
     window.removeEventListener('resize', clampOpenPanel)
   }
-  const prepared = next === 'userInfo' && prepareUserPanelPosition()
   activePanel.value = next
-  if (next && !prepared) clampOpenPanel()
+  if (next) clampOpenPanel()
 }
 
 function scheduleClose(event) {
@@ -451,15 +419,20 @@ async function onSelectFavFolder(folderId) {
   await loadFavoriteFolderItems(folderId, false)
 }
 
-async function onAddWatchLater(bvid) {
-  if (!bvid || addedWatchLater[bvid]) return
-  const ok = await addWatchLater(bvid)
-  if (ok) addedWatchLater[bvid] = true
-}
-
 async function onRemoveWatchLater(aid) {
-  const ok = await removeWatchLater(aid)
-  if (ok) watchlater.value = watchlater.value.filter(item => item.aid !== aid)
+  if (!aid || removingWatchLater.has(aid)) return
+  removingWatchLater.add(aid)
+  try {
+    const ok = await removeWatchLater(aid)
+    if (ok) {
+      requestSeq.watchlater += 1
+      watchlater.value = watchlater.value.filter(item => item.aid !== aid)
+    }
+  } catch {
+    // 接口失败时不阻塞页面
+  } finally {
+    removingWatchLater.delete(aid)
+  }
 }
 
 function onKeydown(event) {
@@ -531,7 +504,7 @@ onBeforeUnmount(() => {
             <IconSvg v-if="item.hasPanel" name="chevron" :size="13" class="bh-caret" />
           </a>
 
-          <Transition :css="false" @before-enter="markPanelEnter" @leave="leavePanel">
+          <Transition :css="false" @leave="leavePanel">
             <FeedPopovers
               v-if="item.hasPanel && activePanel === item.id"
               :panel="item.id"
@@ -557,7 +530,6 @@ onBeforeUnmount(() => {
           <a
             v-if="item.id === 'userInfo'"
             class="bh-avatar-btn"
-            :class="{ 'has-face': user.isLogin && user.face }"
             :href="rightHref('userInfo')"
             :target="user.isLogin ? linkTarget : '_self'"
             :aria-label="user.isLogin ? user.uname : authResolving ? null : '登录 B 站'"
@@ -600,7 +572,7 @@ onBeforeUnmount(() => {
             </span>
           </a>
 
-          <Transition :css="false" @before-enter="markPanelEnter" @leave="leavePanel">
+          <Transition :css="false" @leave="leavePanel">
             <UserCard
               v-if="item.id === 'userInfo' && activePanel === 'userInfo'"
               :user="user"
@@ -623,11 +595,9 @@ onBeforeUnmount(() => {
               :fav-items="favItems"
               :watchlater="watchlater"
               :history="history"
-              :added-watch-later="addedWatchLater"
               @change-dynamics-tab="onChangeDynamicsTab"
               @select-fav-folder="onSelectFavFolder"
               @refresh="loadPanelData($event, true)"
-              @add-watchlater="onAddWatchLater"
               @remove-watchlater="onRemoveWatchLater"
             />
           </Transition>

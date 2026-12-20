@@ -1147,11 +1147,83 @@ test('navbar triggers suppress native browser title tooltips while keeping acces
   assert.equal(root.querySelector('.bh-upload-btn').getAttribute('aria-label'), '投稿')
   assert.ok(root.querySelector('.bh-right-trigger[aria-label="消息"]'))
 
-  // Expanded avatar image becomes clickable while open and stays non-blocking at rest
-  const avatarCss = read('src/navbar/navbar.css')
-  const avatarOpenRule = avatarCss.slice(
-    avatarCss.indexOf('.bh-item.is-open .bh-avatar-img'),
-    avatarCss.indexOf('.bh-avatar-login'),
-  )
-  assert.ok(avatarOpenRule.includes('pointer-events: auto'), 'Expanded avatar should accept clicks')
+  // Profile card renders clickable avatar inside the standard fade-in popover
+  root.querySelector('.bh-avatar-btn').dispatchEvent(new fx.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  await tick(20)
+  const cardAvatar = root.querySelector('.bh-user-panel .bh-user-avatar-link')
+  assert.ok(cardAvatar, 'User card should render clickable avatar link inside popover')
+  assert.equal(cardAvatar.getAttribute('href'), 'https://space.bilibili.com/42')
+})
+
+test('dynamics omits one-way watchlater add button while watchlater removal deduplicates and deletes cleanly', async t => {
+  const fx = await createFixture(t, {
+    cookie: 'DedeUserID=42',
+    apiResponses: {
+      '/x/web-interface/nav': {
+        code: 0,
+        data: { isLogin: true, mid: 42, uname: 'Carleo', face: 'https://i0.hdslb.com/bfs/face/test.jpg' },
+      },
+      '/x/polymer/web-dynamic/v1/feed/all': {
+        code: 0,
+        data: {
+          update_baseline: '999',
+          items: [{
+            id_str: '999',
+            modules: {
+              module_author: { name: 'UP', pub_time: '刚刚' },
+              module_dynamic: { major: { archive: { bvid: 'BV1dyn', aid: 777, title: '动态视频' } } },
+            },
+          }],
+        },
+      },
+      '/x/v2/history/toview/web': {
+        code: 0,
+        data: {
+          list: [
+            { aid: 1001, bvid: 'BV1a', title: '待看视频A', owner: { name: 'UP1' } },
+            { aid: 1002, bvid: 'BV1b', title: '待看视频B', owner: { name: 'UP2' } },
+          ],
+        },
+      },
+    },
+  })
+  const root = fx.document.getElementById('bewly-header-v3-host').shadowRoot
+  fx.document.cookie = 'bili_jct=csrf_token_42'
+  const dynTrigger = root.querySelector('[aria-label="动态"]')
+  dynTrigger.dispatchEvent(new fx.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  await tick(30)
+  assert.ok(root.textContent.includes('动态视频'))
+  assert.equal(root.querySelector('.bh-card-action'), null, 'Dynamics cards must not render add-watchlater button')
+
+  // Intercept watchlater delete POST to verify payload & in-flight deduplication
+  const delCalls = []
+  let resolveDel
+  const origFetch = fx.window.fetch
+  fx.window.fetch = async (url, init) => {
+    if (String(url).includes('/x/v2/history/toview/del')) {
+      delCalls.push({ method: init?.method, body: init?.body })
+      await new Promise(resolve => { resolveDel = resolve })
+      return { ok: true, status: 200, json: async () => ({ code: 0 }) }
+    }
+    return origFetch(url, init)
+  }
+
+  const wlTrigger = root.querySelector('[aria-label="稍后再看"]')
+  wlTrigger.dispatchEvent(new fx.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  await tick(30)
+  const removeBtns = root.querySelectorAll('.bh-card-action')
+  assert.equal(removeBtns.length, 2)
+
+  // Rapid double click only fires one delete request
+  removeBtns[0].click()
+  removeBtns[0].click()
+  await tick(10)
+  assert.equal(delCalls.length, 1)
+  assert.equal(delCalls[0].method, 'POST')
+  assert.equal(delCalls[0].body, 'aid=1001&csrf=csrf_token_42')
+
+  resolveDel()
+  await tick(20)
+  assert.ok(!root.textContent.includes('待看视频A'), 'Removed video should disappear from list')
+  assert.ok(root.textContent.includes('待看视频B'), 'Other watchlater items should remain')
 })

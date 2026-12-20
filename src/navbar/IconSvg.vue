@@ -198,14 +198,6 @@ defineProps({
     <path d="M19.5 12A7.5 7.5 0 1 1 17.3 6.7M19.5 4.5V8.5H15.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
   </svg>
 
-  <svg v-else-if="name === 'plus'" :width="size" :height="size" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M12 5V19M5 12H19" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-  </svg>
-
-  <svg v-else-if="name === 'check'" :width="size" :height="size" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M5 12.5L9.5 17L19 7.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-  </svg>
-
   <svg v-else :width="size" :height="size" viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="1.8" />
   </svg>
