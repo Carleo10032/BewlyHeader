@@ -1,5 +1,5 @@
 <script setup>
-import { leavePanel } from './panelMotion.js'
+import { leavePanel, markPanelEnter } from './panelMotion.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import IconSvg from './IconSvg.vue'
 import SearchBar from './SearchBar.vue'
@@ -161,14 +161,44 @@ function cancelClose() {
   closeTimer = null
 }
 
+const USER_PANEL_WIDTH = 300
+const VIEWPORT_MARGIN = 12
+
+function setItemPanelVars(item, width, shift) {
+  const widthVal = `${width}px`
+  const shiftVal = `${shift || 0}px`
+  if (item.style.getPropertyValue('--bh-panel-width') !== widthVal) {
+    item.style.setProperty('--bh-panel-width', widthVal)
+  }
+  if (item.style.getPropertyValue('--bh-panel-shift') !== shiftVal) {
+    item.style.setProperty('--bh-panel-shift', shiftVal)
+  }
+}
+
+function prepareUserPanelPosition() {
+  const item = headerRef.value?.querySelector?.('.bh-item[data-bh-trigger="userInfo"]')
+  if (!item || typeof item.getBoundingClientRect !== 'function') return false
+  const vw = window.innerWidth || document.documentElement?.clientWidth || 0
+  const rect = item.getBoundingClientRect()
+  if (!vw || !rect.width) return false
+  const width = Math.min(USER_PANEL_WIDTH, Math.max(0, vw - VIEWPORT_MARGIN * 2))
+  const center = rect.left + rect.width / 2
+  let shift = 0
+  const right = center + width / 2
+  const left = center - width / 2
+  if (right > vw - VIEWPORT_MARGIN) shift = vw - VIEWPORT_MARGIN - right
+  if (left + shift < VIEWPORT_MARGIN) shift = VIEWPORT_MARGIN - left
+  setItemPanelVars(item, width, Math.round(shift))
+  return true
+}
+
 function clampOpenPanel() {
   nextTick(() => {
     const panelEl = headerRef.value?.querySelector?.('.bh-item.is-open .bh-panel')
     if (!panelEl) return
+    const width = panelEl.offsetWidth
     const shift = clampPanelToViewport(panelEl)
-    const item = panelEl.parentElement
-    item.style.setProperty('--bh-panel-width', panelEl.offsetWidth + 'px')
-    item.style.setProperty('--bh-panel-shift', (shift || 0) + 'px')
+    setItemPanelVars(panelEl.parentElement, width || panelEl.offsetWidth, shift)
   })
 }
 
@@ -181,8 +211,9 @@ function setActivePanel(next) {
     document.removeEventListener('keydown', onKeydown)
     window.removeEventListener('resize', clampOpenPanel)
   }
+  const prepared = next === 'userInfo' && prepareUserPanelPosition()
   activePanel.value = next
-  if (next) clampOpenPanel()
+  if (next && !prepared) clampOpenPanel()
 }
 
 function scheduleClose(event) {
@@ -500,7 +531,7 @@ onBeforeUnmount(() => {
             <IconSvg v-if="item.hasPanel" name="chevron" :size="13" class="bh-caret" />
           </a>
 
-          <Transition :css="false" @leave="leavePanel">
+          <Transition :css="false" @before-enter="markPanelEnter" @leave="leavePanel">
             <FeedPopovers
               v-if="item.hasPanel && activePanel === item.id"
               :panel="item.id"
@@ -569,7 +600,7 @@ onBeforeUnmount(() => {
             </span>
           </a>
 
-          <Transition :css="false" @leave="leavePanel">
+          <Transition :css="false" @before-enter="markPanelEnter" @leave="leavePanel">
             <UserCard
               v-if="item.id === 'userInfo' && activePanel === 'userInfo'"
               :user="user"
