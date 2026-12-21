@@ -134,7 +134,7 @@ function showPanel() {
 }
 
 function openFocus() {
-  // 提交到新标签页后输入框可能仍有焦点。focus 和 click 只处理一次。
+  // focus 和 click 可能连续触发，只处理一次。
   if (focused.value) return
   showPanel()
   updateSuggestions(0)
@@ -206,11 +206,33 @@ function navigateTo(url) {
   }
 }
 
+function getActiveInSearch() {
+  const active = rootRef.value?.getRootNode?.()?.activeElement
+  return active && rootRef.value?.contains(active) ? active : null
+}
+
+function blurSearch() {
+  const active = getActiveInSearch()
+  if (active) active.blur?.()
+  else inputRef.value?.blur?.()
+}
+
+function onPageLeave() {
+  if (!focused.value && !getActiveInSearch()) return
+  closePanel()
+  blurSearch()
+}
+
+function onVisibilityChange() {
+  if (document.hidden) onPageLeave()
+}
+
 async function submitSearch(explicitKeyword) {
   const typed = (explicitKeyword ?? query.value).trim()
   if (!typed) {
     if (defaultUrl.value) {
       closePanel()
+      blurSearch()
       navigateTo(defaultUrl.value)
       return
     }
@@ -220,6 +242,7 @@ async function submitSearch(explicitKeyword) {
     rawQuery.value = fallbackTerm
     await saveSearchHistory(fallbackTerm)
     closePanel()
+    blurSearch()
     navigateTo(`https://search.bilibili.com/all?keyword=${encodeURIComponent(fallbackTerm)}`)
     return
   }
@@ -228,6 +251,7 @@ async function submitSearch(explicitKeyword) {
   rawQuery.value = typed
   await saveSearchHistory(typed)
   closePanel()
+  blurSearch()
   navigateTo(`https://search.bilibili.com/all?keyword=${encodeURIComponent(typed)}`)
 }
 
@@ -259,7 +283,7 @@ function onInputKeydown(event) {
   if (event.key === 'Escape') {
     event.preventDefault()
     closePanel()
-    inputRef.value?.blur()
+    blurSearch()
     return
   }
 
@@ -315,6 +339,8 @@ const showDropdown = computed(() => focused.value && (!displayedTerm.value || su
 
 onMounted(() => {
   readInitialKeyword()
+  window.addEventListener('blur', onPageLeave)
+  document.addEventListener('visibilitychange', onVisibilityChange)
   if (typeof requestIdleCallback === 'function') requestIdleCallback(loadDefault)
   else setTimeout(loadDefault, 300)
 })
@@ -323,6 +349,8 @@ onBeforeUnmount(() => {
   if (loadedOnce && chrome.runtime?.id) chrome.storage.onChanged.removeListener(onHistoryChanged)
   resetSuggestions()
   shield.onBlur()
+  window.removeEventListener('blur', onPageLeave)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   document.removeEventListener('pointerdown', onDocPointerDown, true)
 })
 </script>

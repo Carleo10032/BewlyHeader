@@ -994,8 +994,9 @@ test('prefilled searches suggest on focus, reopen after submission and clear to 
   item().click()
   await tick(30)
   assert.equal(opened.length, 1)
-  assert.equal(root.activeElement, input)
+  assert.notEqual(root.activeElement, input, 'Submitting search should blur input so returning to tab keeps panel closed')
   assert.equal(root.querySelector('.bh-search-panel'), null)
+  input.focus()
   input.click()
   await tick(40)
   assert.equal(item().textContent.trim(), '终末地音乐会')
@@ -1010,6 +1011,12 @@ test('prefilled searches suggest on focus, reopen after submission and clear to 
   assert.equal(input.value, '')
   assert.ok(root.querySelector('.bh-history-tags'))
   assert.equal(item(), null)
+
+  // Switching away to another tab or window collapses and blurs search so returning stays closed
+  fx.window.dispatchEvent(new fx.window.Event('blur'))
+  await tick(10)
+  assert.equal(root.querySelector('.bh-search-panel'), null)
+  assert.notEqual(root.activeElement, input)
 })
 
 test('profile distinguishes senior members, regular LV6 and accounts gaining experience', async t => {
