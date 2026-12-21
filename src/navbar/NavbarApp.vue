@@ -53,7 +53,7 @@ const requestSeq = {
   live: 0,
 }
 const authResolving = ref(Boolean(getCookieUid()))
-const dynamicsTab = ref('video')
+const dynamicsTab = ref('all')
 const dynamics = ref([])
 const favFolders = ref([])
 const activeFavId = ref(null)
@@ -513,7 +513,6 @@ onBeforeUnmount(() => {
               :target="linkTarget"
               :loading="Boolean(panelLoading[item.id])"
               :live-list="liveList"
-              @refresh="loadPanelData($event, true)"
             />
           </Transition>
         </div>
@@ -597,7 +596,6 @@ onBeforeUnmount(() => {
               :history="history"
               @change-dynamics-tab="onChangeDynamicsTab"
               @select-fav-folder="onSelectFavFolder"
-              @refresh="loadPanelData($event, true)"
               @remove-watchlater="onRemoveWatchLater"
             />
           </Transition>

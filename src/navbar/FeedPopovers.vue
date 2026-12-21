@@ -11,7 +11,7 @@ const props = defineProps({
   unread: { type: Object, required: true },
   target: { type: String, default: '_self' },
   loading: { type: Boolean, default: false },
-  dynamicsTab: { type: String, default: 'video' },
+  dynamicsTab: { type: String, default: 'all' },
   dynamics: { type: Array, default: () => [] },
   favFolders: { type: Array, default: () => [] },
   activeFavId: { type: [Number, String, null], default: null },
@@ -24,7 +24,6 @@ const props = defineProps({
 const emit = defineEmits([
   'change-dynamics-tab',
   'select-fav-folder',
-  'refresh',
   'remove-watchlater',
 ])
 
@@ -92,9 +91,6 @@ const favPlayAllUrl = computed(() =>
   <div v-else-if="panel === 'live'" class="bh-panel bh-live-panel">
     <div class="bh-panel-head">
       <span class="bh-panel-title">正在直播</span>
-      <button type="button" class="bh-icon-btn" title="刷新" aria-label="刷新直播列表" @click="emit('refresh', 'live')">
-        <IconSvg name="refresh" :size="15" />
-      </button>
     </div>
     <div class="bh-panel-body">
       <div v-if="!user.isLogin" class="bh-state-box">
@@ -150,14 +146,6 @@ const favPlayAllUrl = computed(() =>
         <button
           type="button"
           class="bh-panel-tab"
-          :class="{ 'is-active': dynamicsTab === 'video' }"
-          @click="emit('change-dynamics-tab', 'video')"
-        >
-          视频动态
-        </button>
-        <button
-          type="button"
-          class="bh-panel-tab"
           :class="{ 'is-active': dynamicsTab === 'all' }"
           @click="emit('change-dynamics-tab', 'all')"
         >
@@ -166,15 +154,12 @@ const favPlayAllUrl = computed(() =>
         <button
           type="button"
           class="bh-panel-tab"
-          :class="{ 'is-active': dynamicsTab === 'article' }"
-          @click="emit('change-dynamics-tab', 'article')"
+          :class="{ 'is-active': dynamicsTab === 'video' }"
+          @click="emit('change-dynamics-tab', 'video')"
         >
-          专栏
+          视频动态
         </button>
       </div>
-      <button type="button" class="bh-icon-btn" title="刷新" aria-label="刷新动态" @click="emit('refresh', 'dynamics')">
-        <IconSvg name="refresh" :size="15" />
-      </button>
     </div>
 
     <div class="bh-panel-body">
@@ -219,9 +204,6 @@ const favPlayAllUrl = computed(() =>
   <div v-else-if="panel === 'favorites'" class="bh-panel bh-fav-panel">
     <div class="bh-panel-head">
       <span class="bh-panel-title">我的收藏</span>
-      <button type="button" class="bh-icon-btn" title="刷新" aria-label="刷新收藏" @click="emit('refresh', 'favorites')">
-        <IconSvg name="refresh" :size="15" />
-      </button>
     </div>
 
     <div v-if="!user.isLogin" class="bh-state-box">
@@ -278,9 +260,6 @@ const favPlayAllUrl = computed(() =>
   <div v-else-if="panel === 'watchlater'" class="bh-panel bh-feed-panel">
     <div class="bh-panel-head">
       <span class="bh-panel-title">稍后再看（{{ watchlater.length }}）</span>
-      <button type="button" class="bh-icon-btn" title="刷新" aria-label="刷新稍后再看" @click="emit('refresh', 'watchlater')">
-        <IconSvg name="refresh" :size="15" />
-      </button>
     </div>
 
     <div class="bh-panel-body">
@@ -345,9 +324,6 @@ const favPlayAllUrl = computed(() =>
         @keyup="filterShield.onKeyup"
         @blur="filterShield.onBlur"
       />
-      <button type="button" class="bh-icon-btn" title="刷新" aria-label="刷新历史记录" @click="emit('refresh', 'history')">
-        <IconSvg name="refresh" :size="15" />
-      </button>
     </div>
 
     <div class="bh-panel-body">

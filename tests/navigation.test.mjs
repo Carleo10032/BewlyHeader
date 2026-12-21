@@ -509,8 +509,8 @@ test('channel page detects actual banner asynchronously and space page disables 
 })
 
 test('dynamics tab switching ignores stale responses and never rolls back read baseline', async t => {
-  let resolveVideo
-  const localStore = {}
+  let resolveAll
+  const localStore = { bewly_dyn_baseline_42: '50' }
   const html = `<!doctype html><html><head></head><body><div id="biliMainHeader"><div class="bili-header__bar"></div></div></body></html>`
   const dom = new JSDOM(html, { url: 'https://www.bilibili.com/', runScripts: 'outside-only' })
   const { window } = dom
@@ -525,11 +525,11 @@ test('dynamics tab switching ignores stale responses and never rolls back read b
     if (s.includes('/x/web-interface/nav')) {
       return { ok: true, status: 200, json: async () => ({ code: 0, data: { isLogin: true, mid: 42, uname: 'U', face: '' } }) }
     }
-    if (s.includes('type=video')) {
-      const payload = await new Promise(r => { resolveVideo = r })
+    if (s.includes('feed/all?type=all')) {
+      const payload = await new Promise(r => { resolveAll = r })
       return { ok: true, status: 200, json: async () => payload }
     }
-    if (s.includes('type=article')) {
+    if (s.includes('feed/all?type=video')) {
       return {
         ok: true,
         status: 200,
@@ -540,8 +540,8 @@ test('dynamics tab switching ignores stale responses and never rolls back read b
             items: [{
               id_str: '200',
               modules: {
-                module_author: { name: '专栏作者', pub_time: '刚刚' },
-                module_dynamic: { major: { article: { title: '最新专栏标题', jump_url: '//www.bilibili.com/read/cv1' } } },
+                module_author: { name: '视频作者', pub_time: '刚刚' },
+                module_dynamic: { major: { archive: { bvid: 'BV1new', title: '最新视频标题' } } },
               },
             }],
           },
@@ -575,30 +575,34 @@ test('dynamics tab switching ignores stale responses and never rolls back read b
   dynTrigger.parentElement.dispatchEvent(new window.MouseEvent('mouseenter'))
   await tick(240)
 
-  // Immediately switch to 专栏 before slow 视频动态 request resolves
-  const articleTab = [...shadow.querySelectorAll('.bh-panel-tab')].find(el => el.textContent.includes('专栏'))
-  articleTab.click()
+  const tabs = [...shadow.querySelectorAll('.bh-panel-tab')]
+  assert.deepEqual(tabs.map(el => el.textContent.trim()), ['综合', '视频动态'])
+  assert.ok(tabs[0].classList.contains('is-active'), '综合 tab should be first and active by default')
+  assert.equal(shadow.querySelector('.bh-icon-btn'), null, 'Manual refresh buttons should be removed')
+
+  // Immediately switch to 视频动态 before slow 综合 request resolves
+  tabs[1].click()
   await tick(30)
-  assert.ok(shadow.textContent.includes('最新专栏标题'))
+  assert.ok(shadow.textContent.includes('最新视频标题'))
   assert.equal(localStore.bewly_dyn_baseline_42, '200')
 
-  // Now resolve the stale 视频动态 response with older baseline 100 -> MUST NOT roll back baseline or UI
-  resolveVideo({
+  // Now resolve the stale 综合 response with older baseline 100 -> MUST NOT roll back baseline or UI
+  resolveAll({
     code: 0,
     data: {
       update_baseline: '100',
       items: [{
         id_str: '100',
         modules: {
-          module_author: { name: '旧视频作者', pub_time: '昨天' },
-          module_dynamic: { major: { archive: { bvid: 'BV1stale', title: '过期视频动态' } } },
+          module_author: { name: '旧动态作者', pub_time: '昨天' },
+          module_dynamic: { major: { archive: { bvid: 'BV1stale', title: '过期综合动态' } } },
         },
       }],
     },
   })
   await tick(30)
-  assert.ok(shadow.textContent.includes('最新专栏标题'), 'Newer tab content must remain intact')
-  assert.ok(!shadow.textContent.includes('过期视频动态'), 'Stale response must not overwrite newer tab')
+  assert.ok(shadow.textContent.includes('最新视频标题'), 'Newer tab content must remain intact')
+  assert.ok(!shadow.textContent.includes('过期综合动态'), 'Stale response must not overwrite newer tab')
   assert.equal(localStore.bewly_dyn_baseline_42, '200', 'Stale response must not roll back dynamic baseline')
 })
 

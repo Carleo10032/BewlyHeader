@@ -895,25 +895,6 @@
   color: #ffffff;
 }
 
-.bh-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--bh-text-2);
-  cursor: pointer;
-  transition: background-color 130ms ease, color 130ms ease;
-}
-
-.bh-icon-btn:hover {
-  background: var(--bh-surface-hover);
-  color: var(--bh-pink);
-}
-
 /* Native-grade 16:9 media list cards */
 .bh-media-list {
   display: flex;

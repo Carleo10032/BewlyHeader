@@ -435,7 +435,7 @@ export async function clearSearchHistory() {
   return []
 }
 
-export async function fetchDynamics(type = 'video', force = false) {
+export async function fetchDynamics(type = 'all', force = false) {
   const key = `dynamics:${type}`
   if (!force) {
     const cached = readCache(key, CACHE_TTL.dynamics)
