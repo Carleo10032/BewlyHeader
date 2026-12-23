@@ -4,7 +4,7 @@ import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import { buildHideOriginalCss, hasActualBanner, isSiteEnabled, resolveSiteContext } from '../src/site.js'
 import { defaults, normalizeSettings } from '../src/storage.js'
-import { calcProgressPercent, formatDuration, normalizeImageUrl } from '../src/api.js'
+import { calcProgressPercent, formatDuration, normalizeImageUrl, parseDynamicItem } from '../src/api.js'
 import { clampPanelToViewport } from '../src/navbar/viewport.js'
 
 const read = file => readFileSync(file, 'utf8')
@@ -509,7 +509,7 @@ test('channel page detects actual banner asynchronously and space page disables 
 })
 
 test('dynamics tab switching ignores stale responses and never rolls back read baseline', async t => {
-  let resolveAll
+  let resolveVideo
   const localStore = { bewly_dyn_baseline_42: '50' }
   const html = `<!doctype html><html><head></head><body><div id="biliMainHeader"><div class="bili-header__bar"></div></div></body></html>`
   const dom = new JSDOM(html, { url: 'https://www.bilibili.com/', runScripts: 'outside-only' })
@@ -525,11 +525,11 @@ test('dynamics tab switching ignores stale responses and never rolls back read b
     if (s.includes('/x/web-interface/nav')) {
       return { ok: true, status: 200, json: async () => ({ code: 0, data: { isLogin: true, mid: 42, uname: 'U', face: '' } }) }
     }
-    if (s.includes('feed/all?type=all')) {
-      const payload = await new Promise(r => { resolveAll = r })
+    if (s.includes('feed/all?type=video')) {
+      const payload = await new Promise(r => { resolveVideo = r })
       return { ok: true, status: 200, json: async () => payload }
     }
-    if (s.includes('feed/all?type=video')) {
+    if (s.includes('feed/all?type=all')) {
       return {
         ok: true,
         status: 200,
@@ -540,8 +540,8 @@ test('dynamics tab switching ignores stale responses and never rolls back read b
             items: [{
               id_str: '200',
               modules: {
-                module_author: { name: '视频作者', pub_time: '刚刚' },
-                module_dynamic: { major: { archive: { bvid: 'BV1new', title: '最新视频标题' } } },
+                module_author: { name: '综合动态作者', pub_time: '刚刚' },
+                module_dynamic: { major: { archive: { bvid: 'BV1new', title: '最新综合动态标题' } } },
               },
             }],
           },
@@ -576,33 +576,34 @@ test('dynamics tab switching ignores stale responses and never rolls back read b
   await tick(240)
 
   const tabs = [...shadow.querySelectorAll('.bh-panel-tab')]
-  assert.deepEqual(tabs.map(el => el.textContent.trim()), ['综合', '视频动态'])
-  assert.ok(tabs[0].classList.contains('is-active'), '综合 tab should be first and active by default')
+  assert.deepEqual(tabs.map(el => el.textContent.trim()), ['视频动态', '综合'])
+  assert.ok(tabs[0].classList.contains('is-active'), '视频动态 tab should be first and active by default')
   assert.equal(shadow.querySelector('.bh-icon-btn'), null, 'Manual refresh buttons should be removed')
 
-  // Immediately switch to 视频动态 before slow 综合 request resolves
+  // Immediately switch to 综合 before slow 视频动态 request resolves
   tabs[1].click()
   await tick(30)
-  assert.ok(shadow.textContent.includes('最新视频标题'))
+  assert.ok(shadow.textContent.includes('最新综合动态标题'))
   assert.equal(localStore.bewly_dyn_baseline_42, '200')
+  assert.equal(localStore.bewly_dynamics_tab, 'all')
 
-  // Now resolve the stale 综合 response with older baseline 100 -> MUST NOT roll back baseline or UI
-  resolveAll({
+  // Now resolve the stale 视频动态 response with older baseline 100 -> MUST NOT roll back baseline or UI
+  resolveVideo({
     code: 0,
     data: {
       update_baseline: '100',
       items: [{
         id_str: '100',
         modules: {
-          module_author: { name: '旧动态作者', pub_time: '昨天' },
-          module_dynamic: { major: { archive: { bvid: 'BV1stale', title: '过期综合动态' } } },
+          module_author: { name: '旧视频作者', pub_time: '昨天' },
+          module_dynamic: { major: { archive: { bvid: 'BV1stale', title: '过期视频动态' } } },
         },
       }],
     },
   })
   await tick(30)
-  assert.ok(shadow.textContent.includes('最新视频标题'), 'Newer tab content must remain intact')
-  assert.ok(!shadow.textContent.includes('过期综合动态'), 'Stale response must not overwrite newer tab')
+  assert.ok(shadow.textContent.includes('最新综合动态标题'), 'Newer tab content must remain intact')
+  assert.ok(!shadow.textContent.includes('过期视频动态'), 'Stale response must not overwrite newer tab')
   assert.equal(localStore.bewly_dyn_baseline_42, '200', 'Stale response must not roll back dynamic baseline')
 })
 
@@ -1237,4 +1238,278 @@ test('dynamics omits one-way watchlater add button while watchlater removal dedu
   await tick(20)
   assert.ok(!root.textContent.includes('待看视频A'), 'Removed video should disappear from list')
   assert.ok(root.textContent.includes('待看视频B'), 'Other watchlater items should remain')
+})
+
+test('dynamics remembers selected tab across reloads, syncs across tabs, and refreshes latest items on reopen', async t => {
+  const sharedLocal = { values: {}, tabs: new Set() }
+  let videoVersion = 1
+  const dynApiResponses = {
+    '/x/web-interface/nav': {
+      code: 0,
+      data: { isLogin: true, mid: 42, uname: 'Carleo', face: '' },
+    },
+    'feed/all?type=all': {
+      code: 0,
+      data: {
+        update_baseline: '501',
+        items: [{
+          id_str: '501',
+          modules: {
+            module_author: { name: '图文UP', pub_time: '刚刚' },
+            module_dynamic: { major: { draw: { items: [{ src: 'https://i0.hdslb.com/bfs/new_dyn/pic.jpg' }] } } },
+          },
+        }],
+      },
+    },
+  }
+
+  const tabA = await createFixture(t, { cookie: 'DedeUserID=42', sharedLocal, apiResponses: dynApiResponses })
+  const tabB = await createFixture(t, { cookie: 'DedeUserID=42', sharedLocal, apiResponses: dynApiResponses })
+
+  const hookDynamicFetch = fx => {
+    const orig = fx.window.fetch
+    fx.window.fetch = async (url, init) => {
+      const s = String(url)
+      if (s.includes('feed/all?type=video')) {
+        fx.apiCalls.push(s)
+        assert.ok(s.includes('features='), 'Dynamics request should pass Bilibili web features flags')
+        assert.ok(s.includes('listOnlyfans'), 'Dynamics request should include listOnlyfans for charging videos')
+        assert.equal(init?.cache, 'no-store', 'Dynamics fetch should bypass browser HTTP cache')
+        if (videoVersion === 3) {
+          return { ok: true, status: 200, json: async () => ({ code: -352, message: 'risk control', data: null }) }
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            code: 0,
+            data: {
+              update_baseline: String(600 + videoVersion),
+              items: [{
+                id_str: String(600 + videoVersion),
+                modules: {
+                  module_author: { name: '视频UP', pub_time: '刚刚' },
+                  module_dynamic: { major: { archive: { bvid: `BV1v${videoVersion}`, title: `视频版本${videoVersion}` } } },
+                },
+              }],
+            },
+          }),
+        }
+      }
+      return orig(url, init)
+    }
+  }
+  hookDynamicFetch(tabA)
+  hookDynamicFetch(tabB)
+
+  const openDyn = async fx => {
+    const root = fx.document.getElementById('bewly-header-v3-host').shadowRoot
+    const trigger = root.querySelector('[aria-label="动态"]')
+    trigger.dispatchEvent(new fx.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+    await tick(30)
+    return root
+  }
+
+  // First open defaults to 视频动态 (version 1)
+  const rootA = await openDyn(tabA)
+  assert.ok(rootA.textContent.includes('视频版本1'))
+
+  // Close and reopen immediately (< 30s) -> must fetch fresh latest dynamic (version 2) instead of stale cache
+  await openDyn(tabA) // toggles closed
+  videoVersion = 2
+  await openDyn(tabA) // reopens
+  assert.ok(rootA.textContent.includes('视频版本2'), 'Reopening dynamics should immediately pull newest items')
+
+  // Transient API error (code !== 0) on reopen must not wipe out already loaded items
+  await openDyn(tabA) // close
+  videoVersion = 3
+  await openDyn(tabA) // reopen with API error
+  assert.ok(rootA.textContent.includes('视频版本2'), 'API error should preserve existing list rather than showing empty')
+
+  // Switch to 综合 on tabA -> persists to local storage and syncs to tabB
+  const tabsA = [...rootA.querySelectorAll('.bh-panel-tab')]
+  tabsA[1].click()
+  await tick(30)
+  assert.equal(sharedLocal.values.bewly_dynamics_tab, 'all')
+  assert.ok(rootA.textContent.includes('图片动态'), 'Image-only draw dynamic should render instead of being dropped')
+
+  // Reloading a new page (tabC) restores 综合 as active tab and loads 综合 feed directly
+  const tabC = await createFixture(t, { cookie: 'DedeUserID=42', sharedLocal, apiResponses: dynApiResponses })
+  hookDynamicFetch(tabC)
+  const rootC = await openDyn(tabC)
+  const tabsC = [...rootC.querySelectorAll('.bh-panel-tab')]
+  assert.deepEqual(tabsC.map(el => el.textContent.trim()), ['视频动态', '综合'])
+  assert.ok(tabsC[1].classList.contains('is-active'), 'Reloaded page should restore 综合 tab')
+  assert.ok(rootC.textContent.includes('图片动态'))
+
+  // Cross-tab sync: tabB also opens directly on 综合
+  const rootB = await openDyn(tabB)
+  assert.ok(rootB.querySelectorAll('.bh-panel-tab')[1].classList.contains('is-active'))
+})
+
+test('parseDynamicItem supports forwards, pgc, ugc_season, live_rcmd, draw, blocked, and reserve cards', () => {
+  const cases = [
+    {
+      name: 'image-only draw',
+      item: {
+        id_str: '101',
+        modules: {
+          module_author: { name: '画师', pub_time: '1分钟前' },
+          module_dynamic: { major: { draw: { items: [{ src: 'http://i0.hdslb.com/bfs/a.jpg' }] } } },
+        },
+      },
+      expectTitle: '图片动态',
+      expectCover: true,
+    },
+    {
+      name: 'pgc bangumi update',
+      item: {
+        id_str: '102',
+        modules: {
+          module_author: { name: '哔哩哔哩番剧', pub_time: '2分钟前' },
+          module_dynamic: { major: { pgc: { title: '第12话 完结', cover: 'https://i0.hdslb.com/bfs/p.jpg', epid: 99, badge: { text: '番剧' } } } },
+        },
+      },
+      expectTitle: '第12话 完结',
+      expectCover: true,
+    },
+    {
+      name: 'ugc_season update',
+      item: {
+        id_str: '103',
+        modules: {
+          module_author: { name: '合集UP', pub_time: '3分钟前' },
+          module_dynamic: { major: { ugc_season: { aid: 88, title: '系列第3期', cover: 'https://i0.hdslb.com/bfs/u.jpg', duration_text: '12:34' } } },
+        },
+      },
+      expectTitle: '系列第3期',
+      expectCover: true,
+    },
+    {
+      name: 'charging-only blocked dynamic',
+      item: {
+        id_str: '104',
+        modules: {
+          module_author: { name: '充电UP', pub_time: '4分钟前' },
+          module_dynamic: { major: { blocked: { blocked_type: 3, hint_message: '充电专属视频', bg_img: { img_day: 'https://i0.hdslb.com/bfs/b.jpg' } } } },
+        },
+      },
+      expectTitle: '充电专属视频',
+      expectCover: true,
+    },
+    {
+      name: 'live_rcmd stream notification',
+      item: {
+        id_str: '105',
+        modules: {
+          module_author: { name: '主播', pub_time: '刚刚' },
+          module_dynamic: {
+            major: {
+              live_rcmd: {
+                content: JSON.stringify({ live_play_info: { title: '今晚开黑', cover: 'https://i0.hdslb.com/bfs/l.jpg', link: '//live.bilibili.com/123' } }),
+              },
+            },
+          },
+        },
+      },
+      expectTitle: '今晚开黑',
+      expectCover: true,
+    },
+    {
+      name: 'empty-text forward pulls original title and cover',
+      item: {
+        id_str: '106',
+        modules: {
+          module_author: { name: '转发UP', pub_time: '5分钟前' },
+          module_dynamic: { desc: { text: '' } },
+        },
+        orig: {
+          modules: {
+            module_dynamic: { major: { archive: { bvid: 'BV1orig', title: '原视频标题', cover: 'https://i0.hdslb.com/bfs/o.jpg' } } },
+          },
+        },
+      },
+      expectTitle: '转发：原视频标题',
+      expectCover: true,
+    },
+    {
+      name: 'reserve additional card without major',
+      item: {
+        id_str: '107',
+        modules: {
+          module_author: { name: '预约UP', pub_ts: Math.floor(Date.now() / 1000) },
+          module_dynamic: { additional: { reserve: { title: '直播预约：新品发布' } } },
+        },
+      },
+      expectTitle: '直播预约：新品发布',
+      expectCover: false,
+    },
+  ]
+
+  for (const c of cases) {
+    const parsed = parseDynamicItem(c.item)
+    assert.ok(parsed, `Expected ${c.name} to parse instead of returning null`)
+    assert.equal(parsed.title, c.expectTitle, c.name)
+    assert.equal(Boolean(parsed.cover), c.expectCover, `${c.name} cover`)
+    assert.ok(parsed.url.startsWith('https://'), `${c.name} url`)
+    assert.ok(parsed.pubTime, `${c.name} pubTime`)
+  }
+  assert.equal(parseDynamicItem({ id_str: '999', visible: false }), null)
+})
+
+test('dynamics tab switching runs fade-out and fade-in transition and renders text-only dynamics cleanly', async t => {
+  const animations = []
+  const fx = await createFixture(t, {
+    cookie: 'DedeUserID=42',
+    apiResponses: {
+      '/x/web-interface/nav': {
+        code: 0,
+        data: { isLogin: true, mid: 42, uname: 'Carleo', face: '' },
+      },
+      'feed/all?type=video': {
+        code: 0,
+        data: {
+          update_baseline: '701',
+          items: [{
+            id_str: '701',
+            modules: {
+              module_author: { name: '视频UP', pub_time: '刚刚' },
+              module_dynamic: { major: { archive: { bvid: 'BV1v', title: '已有视频动态' } } },
+            },
+          }],
+        },
+      },
+      'feed/all?type=all': {
+        code: 0,
+        data: {
+          update_baseline: '702',
+          items: [{
+            id_str: '702',
+            modules: {
+              module_author: { name: '文字UP', pub_time: '1分钟前' },
+              module_dynamic: { desc: { text: '这是一条纯文字动态内容' } },
+            },
+          }],
+        },
+      },
+    },
+  })
+
+  const root = fx.document.getElementById('bewly-header-v3-host').shadowRoot
+  root.querySelector('[aria-label="动态"]').dispatchEvent(new fx.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  await tick(30)
+  assert.ok(root.textContent.includes('已有视频动态'))
+
+  fx.window.Element.prototype.animate = (keyframes, options) => {
+    animations.push({ keyframes, duration: options?.duration })
+    return { finished: Promise.resolve() }
+  }
+
+  root.querySelectorAll('.bh-panel-tab')[1].click()
+  await tick(30)
+  assert.ok(animations.some(a => a.keyframes[0]?.opacity === 1 && a.keyframes[1]?.opacity === 0), 'Should fade out outgoing tab')
+  assert.ok(animations.some(a => a.keyframes[0]?.opacity === 0 && a.keyframes[1]?.opacity === 1), 'Should fade in incoming tab')
+  assert.ok(root.textContent.includes('这是一条纯文字动态内容'))
+  assert.equal(root.querySelector('.bh-thumb-wrap'), null, 'Text-only dynamic should render without cover wrap')
+  assert.ok(root.querySelector('.bh-media-card.is-text-only'), 'Text-only dynamic should apply is-text-only spacing class')
 })

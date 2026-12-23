@@ -14,9 +14,12 @@ const CACHE_TTL = {
 const memoryCache = new Map()
 const inflightRequests = new Map()
 export const HISTORY_STORAGE_KEY = 'bewly_search_history'
+export const DYNAMICS_TAB_STORAGE_KEY = 'bewly_dynamics_tab'
 const USER_CACHE_KEY = 'bewly_user_cache'
 const DYNAMIC_BASELINE_PREFIX = 'bewly_dyn_baseline_'
 const MAX_SEARCH_HISTORY = 20
+const DYNAMIC_FEED_FEATURES =
+  'itemOpusStyle,listOnlyfans,opusBigCover,onlyfansVote,forwardListHidden,decorationCard,commentsNewVersion,onlyfansAssetsV2,ugcDelete,onlyfansQaCard'
 
 function readCache(key, ttl) {
   const entry = memoryCache.get(key)
@@ -137,6 +140,35 @@ function compareNumericId(a, b) {
   return sa.localeCompare(sb)
 }
 
+export function normalizeDynamicsTab(tab) {
+  return tab === 'all' ? 'all' : 'video'
+}
+
+export async function getSavedDynamicsTab() {
+  const saved = await readLocalStorage(DYNAMICS_TAB_STORAGE_KEY, 'video')
+  return normalizeDynamicsTab(saved)
+}
+
+export async function saveDynamicsTab(tab) {
+  const next = normalizeDynamicsTab(tab)
+  await writeLocalStorage(DYNAMICS_TAB_STORAGE_KEY, next)
+  return next
+}
+
+function buildDynamicsFeedUrl(type = 'video') {
+  const tz = new Date().getTimezoneOffset()
+  return `https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=${encodeURIComponent(type)}&timezone_offset=${tz}&features=${DYNAMIC_FEED_FEATURES}`
+}
+
+function normalizeJumpUrl(url, fallback = '') {
+  if (!url || typeof url !== 'string') return fallback
+  const trimmed = url.trim()
+  if (!trimmed) return fallback
+  if (trimmed.startsWith('//')) return 'https:' + trimmed
+  if (trimmed.startsWith('http://')) return 'https://' + trimmed.slice(7)
+  return trimmed
+}
+
 export async function saveDynamicBaseline(mid, baseline) {
   if (!mid || !baseline) return
   const next = String(baseline).trim()
@@ -156,10 +188,12 @@ function shouldUseProxyFirst(url) {
   }
 }
 
-async function fetchViaBackground(url, { method = 'GET', body, contentType, credentials = 'include' } = {}) {
+async function fetchViaBackground(url, { method = 'GET', body, contentType, credentials = 'include', cache } = {}) {
+  const payload = { type: 'bewly-api', url, method, body, contentType, credentials }
+  if (cache) payload.cache = cache
   const result = await new Promise((resolve, reject) => {
     chrome.runtime.sendMessage(
-      { type: 'bewly-api', url, method, body, contentType, credentials },
+      payload,
       response => {
         if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message))
         else resolve(response)
@@ -170,10 +204,11 @@ async function fetchViaBackground(url, { method = 'GET', body, contentType, cred
   throw new Error(result?.status ? `HTTP ${result.status}` : 'Proxy request failed')
 }
 
-async function fetchDirect(url, { method = 'GET', body, contentType, credentials = 'include' } = {}) {
+async function fetchDirect(url, { method = 'GET', body, contentType, credentials = 'include', cache } = {}) {
   const headers = { Accept: 'application/json, text/plain, */*' }
   if (contentType) headers['Content-Type'] = contentType
   const init = { method, credentials, headers }
+  if (cache) init.cache = cache
   if (body !== undefined && method !== 'GET' && method !== 'HEAD') init.body = body
   const response = await fetch(url, init)
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -276,12 +311,12 @@ export async function fetchUnreadCounts(force = false, mid = 0) {
   const baseline = await getDynamicBaseline(uid)
   const dynUrl = baseline
     ? `https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all/update?type=all&update_baseline=${encodeURIComponent(baseline)}`
-    : 'https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=all'
+    : buildDynamicsFeedUrl('all')
 
   const [msgFeed, whisper, dynamicUpdate] = await Promise.allSettled([
     requestJson('https://api.bilibili.com/x/msgfeed/unread'),
     requestJson('https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread?build=0&mobi_app=web'),
-    requestJson(dynUrl),
+    requestJson(dynUrl, { cache: 'no-store' }),
   ])
 
   const feedData = msgFeed.status === 'fulfilled' ? msgFeed.value?.data || {} : {}
@@ -324,7 +359,7 @@ export async function markDynamicsRead(mid, latestBaseline = '') {
     return
   }
   try {
-    const json = await requestJson('https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=all')
+    const json = await requestJson(buildDynamicsFeedUrl('all'), { cache: 'no-store' })
     const baseline = json?.data?.update_baseline || json?.data?.items?.[0]?.id_str || ''
     if (baseline) await saveDynamicBaseline(uid, baseline)
   } catch {
@@ -435,66 +470,268 @@ export async function clearSearchHistory() {
   return []
 }
 
-export async function fetchDynamics(type = 'all', force = false) {
-  const key = `dynamics:${type}`
+function extractOrigPreview(orig) {
+  if (!orig || typeof orig !== 'object') return { title: '', cover: '' }
+  const dyn = orig.modules?.module_dynamic || {}
+  const major = dyn.major || {}
+  const descText = (dyn.desc?.text || '').trim()
+  if (major.archive) {
+    return { title: major.archive.title || descText, cover: major.archive.cover || '' }
+  }
+  if (major.ugc_season) {
+    return { title: major.ugc_season.title || descText, cover: major.ugc_season.cover || '' }
+  }
+  if (major.pgc) {
+    return { title: major.pgc.title || descText, cover: major.pgc.cover || '' }
+  }
+  if (major.opus) {
+    return {
+      title: major.opus.title || descText || (major.opus.summary?.text || '').trim(),
+      cover: major.opus.pics?.[0]?.url || '',
+    }
+  }
+  if (major.article) {
+    return { title: major.article.title || descText, cover: major.article.covers?.[0] || '' }
+  }
+  if (major.draw) {
+    return { title: descText, cover: major.draw.items?.[0]?.src || '' }
+  }
+  if (major.live_rcmd?.content) {
+    try {
+      const info = JSON.parse(major.live_rcmd.content)?.live_play_info
+      if (info) return { title: info.title || descText, cover: info.cover || '' }
+    } catch {}
+  }
+  if (major.live) {
+    return { title: major.live.title || descText, cover: major.live.cover || '' }
+  }
+  const card = major.courses || major.medialist || major.music || major.common
+  if (card) {
+    return { title: card.title || descText, cover: card.cover || '' }
+  }
+  if (major.blocked) {
+    const bg = major.blocked.bg_img
+    const cover = typeof bg === 'string' ? bg : (bg?.img_day || bg?.img_dark || '')
+    return { title: descText || major.blocked.title || major.blocked.hint_message || '', cover }
+  }
+  return { title: descText, cover: '' }
+}
+
+export function parseDynamicItem(item) {
+  if (!item || typeof item !== 'object' || item.visible === false) return null
+  const author = item.modules?.module_author || {}
+  const dyn = item.modules?.module_dynamic || {}
+  const major = dyn.major || {}
+  const descText = (dyn.desc?.text || '').trim()
+  const fallbackUrl = item.id_str ? `https://t.bilibili.com/${item.id_str}` : 'https://t.bilibili.com/'
+  const base = {
+    id: item.id_str || major.archive?.bvid || String(Math.random()),
+    bvid: '',
+    aid: '',
+    authorName: author.name || '',
+    authorFace: normalizeImageUrl(author.face, '@64w_64h_1c.webp'),
+    pubTime: author.pub_time || (author.pub_ts ? formatRelativeTime(author.pub_ts) : ''),
+  }
+
+  if (major.archive) {
+    const archive = major.archive
+    return {
+      ...base,
+      id: item.id_str || archive.bvid || base.id,
+      kind: 'video',
+      bvid: archive.bvid || '',
+      aid: archive.aid || '',
+      title: archive.title || descText || '无标题视频',
+      cover: normalizeImageUrl(archive.cover, '@320w_200h_1c.webp'),
+      duration: archive.duration_text || archive.badge?.text || '',
+      url: normalizeJumpUrl(
+        archive.jump_url,
+        archive.bvid ? `https://www.bilibili.com/video/${archive.bvid}` : fallbackUrl,
+      ),
+    }
+  }
+
+  if (major.ugc_season) {
+    const ugc = major.ugc_season
+    return {
+      ...base,
+      kind: 'video',
+      aid: ugc.aid || '',
+      title: ugc.title || descText || '合集更新',
+      cover: normalizeImageUrl(ugc.cover, '@320w_200h_1c.webp'),
+      duration: ugc.duration_text || ugc.badge?.text || '合集',
+      url: normalizeJumpUrl(
+        ugc.jump_url,
+        ugc.aid ? `https://www.bilibili.com/video/av${ugc.aid}` : fallbackUrl,
+      ),
+    }
+  }
+
+  if (major.pgc) {
+    const pgc = major.pgc
+    return {
+      ...base,
+      kind: 'video',
+      title: pgc.title || descText || '番剧更新',
+      cover: normalizeImageUrl(pgc.cover, '@320w_200h_1c.webp'),
+      duration: pgc.badge?.text || '番剧',
+      url: normalizeJumpUrl(
+        pgc.jump_url,
+        pgc.epid ? `https://www.bilibili.com/bangumi/play/ep${pgc.epid}` : fallbackUrl,
+      ),
+    }
+  }
+
+  if (major.blocked) {
+    const blocked = major.blocked
+    const bg = blocked.bg_img
+    const cover = typeof bg === 'string' ? bg : (bg?.img_day || bg?.img_dark || '')
+    return {
+      ...base,
+      kind: 'post',
+      title: descText || blocked.title || blocked.hint_message || '充电专属动态',
+      cover: normalizeImageUrl(cover, '@320w_200h_1c.webp'),
+      duration: blocked.blocked_type === 3 ? '充电专属' : '动态',
+      url: normalizeJumpUrl(blocked.jump_url, fallbackUrl),
+    }
+  }
+
+  if (major.opus) {
+    const opus = major.opus
+    const summaryText = (opus.summary?.text || '').trim()
+    return {
+      ...base,
+      kind: 'post',
+      title: opus.title || descText || summaryText.slice(0, 60) || '动态更新',
+      cover: normalizeImageUrl(opus.pics?.[0]?.url || '', '@320w_200h_1c.webp'),
+      duration: item.type === 'DYNAMIC_TYPE_ARTICLE' ? '专栏' : '动态',
+      url: normalizeJumpUrl(opus.jump_url, fallbackUrl),
+    }
+  }
+
+  if (major.article) {
+    const article = major.article
+    return {
+      ...base,
+      kind: 'post',
+      title: article.title || descText || '专栏更新',
+      cover: normalizeImageUrl(article.covers?.[0] || '', '@320w_200h_1c.webp'),
+      duration: '专栏',
+      url: normalizeJumpUrl(article.jump_url, fallbackUrl),
+    }
+  }
+
+  if (major.draw) {
+    return {
+      ...base,
+      kind: 'post',
+      title: descText.slice(0, 60) || '图片动态',
+      cover: normalizeImageUrl(major.draw.items?.[0]?.src || '', '@320w_200h_1c.webp'),
+      duration: '动态',
+      url: fallbackUrl,
+    }
+  }
+
+  if (major.live_rcmd?.content) {
+    let info = null
+    try {
+      info = JSON.parse(major.live_rcmd.content)?.live_play_info || null
+    } catch {}
+    if (info) {
+      return {
+        ...base,
+        kind: 'post',
+        title: info.title || descText || '正在直播',
+        cover: normalizeImageUrl(info.cover || '', '@320w_200h_1c.webp'),
+        duration: '直播',
+        url: normalizeJumpUrl(info.link, fallbackUrl),
+      }
+    }
+  }
+
+  if (major.live) {
+    const live = major.live
+    return {
+      ...base,
+      kind: 'post',
+      title: live.title || descText || '直播动态',
+      cover: normalizeImageUrl(live.cover || '', '@320w_200h_1c.webp'),
+      duration: live.badge?.text || '直播',
+      url: normalizeJumpUrl(live.jump_url, fallbackUrl),
+    }
+  }
+
+  const card = major.courses || major.medialist || major.music || major.common
+  if (card) {
+    const badge =
+      card.badge?.text ||
+      (major.courses ? '课堂' : major.music ? '音频' : major.medialist ? '播单' : '动态')
+    return {
+      ...base,
+      kind: 'post',
+      title: card.title || descText || '动态更新',
+      cover: normalizeImageUrl(card.cover || '', '@320w_200h_1c.webp'),
+      duration: badge,
+      url: normalizeJumpUrl(card.jump_url, fallbackUrl),
+    }
+  }
+
+  if (item.orig) {
+    const orig = extractOrigPreview(item.orig)
+    const title =
+      descText && descText !== '转发动态'
+        ? descText.slice(0, 60)
+        : orig.title
+          ? `转发：${orig.title.slice(0, 56)}`
+          : '转发动态'
+    return {
+      ...base,
+      kind: 'post',
+      title,
+      cover: normalizeImageUrl(orig.cover, '@320w_200h_1c.webp'),
+      duration: '转发',
+      url: fallbackUrl,
+    }
+  }
+
+  const additional = dyn.additional || {}
+  const extraTitle =
+    additional.reserve?.title ||
+    additional.vote?.desc ||
+    additional.ugc?.title ||
+    additional.common?.title ||
+    additional.goods?.items?.[0]?.name ||
+    ''
+  const extraCover = additional.ugc?.cover || additional.common?.cover || ''
+  const fallbackTitle = (descText || extraTitle || author.pub_action || '').trim()
+  if (fallbackTitle || item.id_str) {
+    return {
+      ...base,
+      kind: 'post',
+      title: (fallbackTitle || '动态更新').slice(0, 60),
+      cover: normalizeImageUrl(extraCover, '@320w_200h_1c.webp'),
+      duration: additional.reserve ? '预约' : additional.vote ? '投票' : '动态',
+      url: fallbackUrl,
+    }
+  }
+
+  return null
+}
+
+export async function fetchDynamics(type = 'video', force = false) {
+  const feedType = type || 'video'
+  const key = `dynamics:${feedType}`
   if (!force) {
     const cached = readCache(key, CACHE_TTL.dynamics)
     if (cached) return cached
   }
-  const json = await requestJson(
-    `https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=${encodeURIComponent(type)}`,
-  )
-  const latestBaseline = json?.data?.update_baseline || json?.data?.items?.[0]?.id_str || ''
+  const json = await requestJson(buildDynamicsFeedUrl(feedType), { cache: 'no-store' })
+  if (typeof json?.code === 'number' && json.code !== 0) {
+    throw new Error(json.message || `Dynamics API error ${json.code}`)
+  }
   const rawItems = json?.data?.items || []
-  const items = rawItems
-    .map(item => {
-      const author = item.modules?.module_author || {}
-      const dyn = item.modules?.module_dynamic || {}
-      const major = dyn.major || {}
-      const archive = major.archive
-      const opus = major.opus
-      const article = major.article
-      const descText = dyn.desc?.text || opus?.summary?.text || ''
-
-      if (archive) {
-        return {
-          id: item.id_str || archive.bvid,
-          kind: 'video',
-          bvid: archive.bvid || '',
-          aid: archive.aid || '',
-          title: archive.title || descText || '无标题视频',
-          cover: normalizeImageUrl(archive.cover, '@320w_200h_1c.webp'),
-          duration: archive.duration_text || '',
-          url: archive.jump_url
-            ? (archive.jump_url.startsWith('//') ? 'https:' + archive.jump_url : archive.jump_url)
-            : `https://www.bilibili.com/video/${archive.bvid}`,
-          authorName: author.name || '',
-          authorFace: normalizeImageUrl(author.face, '@64w_64h_1c.webp'),
-          pubTime: author.pub_time || '',
-        }
-      }
-
-      if (opus || article || descText) {
-        const cover = opus?.pics?.[0]?.url || article?.covers?.[0] || ''
-        const jumpUrl = opus?.jump_url || article?.jump_url || `https://t.bilibili.com/${item.id_str}`
-        return {
-          id: item.id_str || String(Math.random()),
-          kind: 'post',
-          bvid: '',
-          aid: '',
-          title: opus?.title || article?.title || descText.slice(0, 60) || '动态更新',
-          cover: normalizeImageUrl(cover, '@320w_200h_1c.webp'),
-          duration: article ? '专栏' : '动态',
-          url: jumpUrl.startsWith('//') ? 'https:' + jumpUrl : jumpUrl,
-          authorName: author.name || '',
-          authorFace: normalizeImageUrl(author.face, '@64w_64h_1c.webp'),
-          pubTime: author.pub_time || '',
-        }
-      }
-      return null
-    })
-    .filter(Boolean)
-    .slice(0, 20)
+  const latestBaseline = json?.data?.update_baseline || rawItems[0]?.id_str || ''
+  const items = rawItems.map(parseDynamicItem).filter(Boolean).slice(0, 20)
 
   return writeCache(key, { items, baseline: latestBaseline })
 }

@@ -970,6 +970,10 @@
   gap: 4px;
 }
 
+.bh-media-card.is-text-only .bh-media-info {
+  gap: 14px;
+}
+
 .bh-media-title {
   font-size: 13px;
   font-weight: 500;

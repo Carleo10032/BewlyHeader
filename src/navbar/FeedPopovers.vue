@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import IconSvg from './IconSvg.vue'
 import CategoryIconsSprite from './CategoryIconsSprite.vue'
 import { createKeyboardShield } from './keyboardShield.js'
+import { enterFade, leaveFade } from './panelMotion.js'
 import { CATEGORIES_EXTRA, CATEGORIES_PRIMARY, MESSAGE_LINKS, UPLOAD_LINKS } from './data.js'
 
 const props = defineProps({
@@ -11,7 +12,7 @@ const props = defineProps({
   unread: { type: Object, required: true },
   target: { type: String, default: '_self' },
   loading: { type: Boolean, default: false },
-  dynamicsTab: { type: String, default: 'all' },
+  dynamicsTab: { type: String, default: 'video' },
   dynamics: { type: Array, default: () => [] },
   favFolders: { type: Array, default: () => [] },
   activeFavId: { type: [Number, String, null], default: null },
@@ -28,7 +29,19 @@ const emit = defineEmits([
 ])
 
 const historyFilter = ref('')
+const dynamicsBodyRef = ref(null)
 const filterShield = createKeyboardShield()
+
+const dynamicsViewKey = computed(() => {
+  if (props.loading && !props.dynamics.length) return `${props.dynamicsTab}:loading`
+  if (!props.dynamics.length) return `${props.dynamicsTab}:empty`
+  return `${props.dynamicsTab}:list`
+})
+
+function onEnterDynamicsView(el, done) {
+  if (dynamicsBodyRef.value) dynamicsBodyRef.value.scrollTop = 0
+  enterFade(el, done)
+}
 
 const filteredHistory = computed(() => {
   const q = historyFilter.value.trim().toLowerCase()
@@ -146,53 +159,58 @@ const favPlayAllUrl = computed(() =>
         <button
           type="button"
           class="bh-panel-tab"
-          :class="{ 'is-active': dynamicsTab === 'all' }"
-          @click="emit('change-dynamics-tab', 'all')"
-        >
-          综合
-        </button>
-        <button
-          type="button"
-          class="bh-panel-tab"
           :class="{ 'is-active': dynamicsTab === 'video' }"
           @click="emit('change-dynamics-tab', 'video')"
         >
           视频动态
         </button>
+        <button
+          type="button"
+          class="bh-panel-tab"
+          :class="{ 'is-active': dynamicsTab === 'all' }"
+          @click="emit('change-dynamics-tab', 'all')"
+        >
+          综合
+        </button>
       </div>
     </div>
 
-    <div class="bh-panel-body">
+    <div ref="dynamicsBodyRef" class="bh-panel-body">
       <div v-if="!user.isLogin" class="bh-state-box">
         <div>登录后查看关注 UP 主的最新动态</div>
         <a class="bh-login-cta" href="https://passport.bilibili.com/login">立即登录</a>
       </div>
-      <div v-else-if="loading && !dynamics.length" class="bh-state-box">正在加载动态...</div>
-      <div v-else-if="!dynamics.length" class="bh-state-box">暂无最新动态</div>
-      <div v-else class="bh-media-list">
-        <a
-          v-for="item in dynamics"
-          :key="item.id"
-          class="bh-media-card"
-          :href="item.url"
-          :target="target"
-        >
-          <div v-if="item.cover" class="bh-thumb-wrap">
-            <img class="bh-thumb-img" :src="item.cover" :alt="item.title" loading="lazy" referrerpolicy="no-referrer" />
-            <span v-if="item.duration" class="bh-thumb-badge">{{ item.duration }}</span>
+      <Transition v-else :css="false" mode="out-in" @enter="onEnterDynamicsView" @leave="leaveFade">
+        <div :key="dynamicsViewKey">
+          <div v-if="loading && !dynamics.length" class="bh-state-box">正在加载动态...</div>
+          <div v-else-if="!dynamics.length" class="bh-state-box">暂无最新动态</div>
+          <div v-else class="bh-media-list">
+            <a
+              v-for="item in dynamics"
+              :key="item.id"
+              class="bh-media-card"
+              :class="{ 'is-text-only': !item.cover }"
+              :href="item.url"
+              :target="target"
+            >
+              <div v-if="item.cover" class="bh-thumb-wrap">
+                <img class="bh-thumb-img" :src="item.cover" :alt="item.title" loading="lazy" referrerpolicy="no-referrer" />
+                <span v-if="item.duration" class="bh-thumb-badge">{{ item.duration }}</span>
+              </div>
+              <div class="bh-media-info">
+                <div class="bh-media-title">{{ item.title }}</div>
+                <div class="bh-media-meta">
+                  <span class="bh-media-author">
+                    <img v-if="item.authorFace" class="bh-mini-avatar" :src="item.authorFace" alt="" referrerpolicy="no-referrer" />
+                    <span>{{ item.authorName }}</span>
+                  </span>
+                  <span>{{ item.pubTime }}</span>
+                </div>
+              </div>
+            </a>
           </div>
-          <div class="bh-media-info">
-            <div class="bh-media-title">{{ item.title }}</div>
-            <div class="bh-media-meta">
-              <span class="bh-media-author">
-                <img v-if="item.authorFace" class="bh-mini-avatar" :src="item.authorFace" alt="" referrerpolicy="no-referrer" />
-                <span>{{ item.authorName }}</span>
-              </span>
-              <span>{{ item.pubTime }}</span>
-            </div>
-          </div>
-        </a>
-      </div>
+        </div>
+      </Transition>
     </div>
 
     <div class="bh-panel-footer">

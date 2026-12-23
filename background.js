@@ -40,7 +40,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || message.type !== 'bewly-api') return false
   ;(async () => {
     try {
-      const { url, method = 'GET', body, contentType } = message
+      const { url, method = 'GET', body, contentType, cache } = message
       if (!isAllowedApiUrl(url)) {
         sendResponse({ ok: false, status: 400, error: 'Unsupported API host' })
         return
@@ -52,6 +52,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         credentials: message.credentials === 'omit' ? 'omit' : 'include',
         headers,
       }
+      if (cache) init.cache = cache
       if (body !== undefined && method !== 'GET' && method !== 'HEAD') {
         init.body = body
       }

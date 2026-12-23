@@ -9,6 +9,7 @@ import { clampPanelToViewport } from './viewport.js'
 import { LEFT_NAV_CONFIG, RIGHT_NAV_CONFIG } from './data.js'
 import {
   clearApiCache,
+  DYNAMICS_TAB_STORAGE_KEY,
   dynamicBaselineKey,
   fetchDynamics,
   fetchFavoriteFolders,
@@ -21,9 +22,12 @@ import {
   fetchWatchLater,
   getCachedNavUser,
   getCookieUid,
+  getSavedDynamicsTab,
   markDynamicsRead,
+  normalizeDynamicsTab,
   removeWatchLater,
   saveDynamicBaseline,
+  saveDynamicsTab,
 } from '../api.js'
 
 const props = defineProps({
@@ -53,8 +57,14 @@ const requestSeq = {
   live: 0,
 }
 const authResolving = ref(Boolean(getCookieUid()))
-const dynamicsTab = ref('all')
-const dynamics = ref([])
+const dynamicsTab = ref('video')
+const dynamicsByTab = reactive({
+  video: [],
+  all: [],
+})
+const dynamics = computed(() => dynamicsByTab[dynamicsTab.value] || [])
+let dynamicsTabLocked = false
+let dynamicsTabReady = null
 const favFolders = ref([])
 const activeFavId = ref(null)
 const favItems = ref([])
@@ -200,7 +210,7 @@ function openPanelImmediate(id) {
   cancelClose()
   if (activePanel.value === id) return
   setActivePanel(id)
-  loadPanelData(id, false)
+  loadPanelData(id, id === 'dynamics')
 }
 
 function scheduleOpen(id) {
@@ -242,14 +252,37 @@ function onLocalStorageChange(changes, area) {
   if (uid && changes[dynamicBaselineKey(uid)]) {
     unread.dynamicsTotal = 0
   }
+  if (changes[DYNAMICS_TAB_STORAGE_KEY]) {
+    dynamicsTabLocked = true
+    const nextTab = normalizeDynamicsTab(changes[DYNAMICS_TAB_STORAGE_KEY].newValue)
+    if (dynamicsTab.value !== nextTab) {
+      dynamicsTab.value = nextTab
+      if (activePanel.value === 'dynamics') {
+        loadPanelData('dynamics', true)
+      }
+    }
+  }
+}
+
+function hydrateDynamicsTab() {
+  dynamicsTabReady = getSavedDynamicsTab()
+    .then(saved => {
+      if (!dynamicsTabLocked) dynamicsTab.value = saved
+    })
+    .catch(() => {})
+  return dynamicsTabReady
 }
 
 async function hydrateCachedUser() {
   try {
     const cached = await getCachedNavUser()
     if (cached) {
+      const wasLoggedIn = user.isLogin
       Object.assign(user, cached)
       authResolving.value = false
+      if (!wasLoggedIn && user.isLogin && activePanel.value) {
+        loadPanelData(activePanel.value, activePanel.value === 'dynamics')
+      }
     }
   } catch {
     // 忽略缓存读取异常，后续网络刷新兜底
@@ -259,9 +292,13 @@ async function hydrateCachedUser() {
 async function loadInitialUser() {
   try {
     const info = await fetchNavUser()
+    const wasLoggedIn = user.isLogin
     Object.assign(user, info)
     authResolving.value = false
     if (info.isLogin) {
+      if (!wasLoggedIn && activePanel.value) {
+        loadPanelData(activePanel.value, activePanel.value === 'dynamics')
+      }
       if (props.state.site.isDynamic) {
         unread.dynamicsTotal = 0
         await markDynamicsRead(info.mid)
@@ -296,13 +333,17 @@ async function loadPanelData(panel, force = false) {
 
   if (panel === 'dynamics') {
     const seq = ++requestSeq.dynamics
-    const tab = dynamicsTab.value
     unread.dynamicsTotal = 0
     panelLoading.dynamics = true
+    if (dynamicsTabReady) {
+      await dynamicsTabReady
+      if (requestSeq.dynamics !== seq) return
+    }
+    const tab = dynamicsTab.value
     try {
       const result = await fetchDynamics(tab, force)
       if (requestSeq.dynamics === seq && dynamicsTab.value === tab) {
-        dynamics.value = result.items || []
+        dynamicsByTab[tab] = result.items || []
         const uid = user.mid || getCookieUid()
         if (uid && result.baseline) {
           clearApiCache('unread')
@@ -407,9 +448,12 @@ async function loadFavoriteFolderItems(folderId, force = false) {
 }
 
 async function onChangeDynamicsTab(tab) {
-  if (dynamicsTab.value === tab) return
-  dynamicsTab.value = tab
-  await loadPanelData('dynamics', false)
+  const next = normalizeDynamicsTab(tab)
+  if (dynamicsTab.value === next) return
+  dynamicsTabLocked = true
+  dynamicsTab.value = next
+  saveDynamicsTab(next).catch(() => {})
+  await loadPanelData('dynamics', true)
 }
 
 async function onSelectFavFolder(folderId) {
@@ -442,6 +486,7 @@ function onKeydown(event) {
 }
 
 onMounted(() => {
+  hydrateDynamicsTab()
   hydrateCachedUser()
   chrome.storage?.onChanged?.addListener?.(onLocalStorageChange)
   if (typeof requestIdleCallback === 'function') {

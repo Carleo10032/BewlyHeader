@@ -22,3 +22,28 @@ export function leavePanel(el, done) {
   })
   animation.finished.then(done, done)
 }
+
+export function enterFade(el, done) {
+  if (!el.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    done()
+    return
+  }
+  const animation = el.animate([{ opacity: 0 }, { opacity: 1 }], {
+    duration: 140,
+    easing: 'ease-out',
+  })
+  animation.finished.then(done, done)
+}
+
+export function leaveFade(el, done) {
+  if (!el.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    queueMicrotask(done)
+    return
+  }
+  const animation = el.animate([{ opacity: 1 }, { opacity: 0 }], {
+    duration: 110,
+    easing: 'ease-in',
+    fill: 'forwards',
+  })
+  animation.finished.then(done, done)
+}
