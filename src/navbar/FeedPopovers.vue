@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import IconSvg from './IconSvg.vue'
+import MediaImage from './MediaImage.vue'
 import CategoryIconsSprite from './CategoryIconsSprite.vue'
 import { createKeyboardShield } from './keyboardShield.js'
 import { enterFade, leaveFade } from './panelMotion.js'
@@ -121,7 +122,7 @@ const favPlayAllUrl = computed(() =>
           :target="target"
         >
           <div class="bh-live-avatar-wrap">
-            <img v-if="room.face" class="bh-live-avatar" :src="room.face" :alt="room.uname" referrerpolicy="no-referrer" />
+            <MediaImage :src="room.face" variant="avatar" img-class="bh-live-avatar" :lazy="false" />
             <span class="bh-live-tag">LIVE</span>
           </div>
           <div class="bh-live-info">
@@ -170,7 +171,12 @@ const favPlayAllUrl = computed(() =>
           :class="{ 'is-active': dynamicsTab === 'all' }"
           @click="emit('change-dynamics-tab', 'all')"
         >
-          综合
+          <span>综合</span>
+          <span
+            v-if="!loading && dynamicsTab === 'video' && unread.dynamicsTotal > 0"
+            class="bh-tab-dot"
+            aria-label="综合动态有未读更新"
+          ></span>
         </button>
       </div>
     </div>
@@ -194,14 +200,14 @@ const favPlayAllUrl = computed(() =>
               :target="target"
             >
               <div v-if="item.cover" class="bh-thumb-wrap">
-                <img class="bh-thumb-img" :src="item.cover" :alt="item.title" loading="lazy" referrerpolicy="no-referrer" />
+                <MediaImage :src="item.cover" variant="thumb" img-class="bh-thumb-img" />
                 <span v-if="item.duration" class="bh-thumb-badge">{{ item.duration }}</span>
               </div>
               <div class="bh-media-info">
                 <div class="bh-media-title">{{ item.title }}</div>
                 <div class="bh-media-meta">
                   <span class="bh-media-author">
-                    <img v-if="item.authorFace" class="bh-mini-avatar" :src="item.authorFace" alt="" referrerpolicy="no-referrer" />
+                    <MediaImage v-if="item.authorFace" :src="item.authorFace" variant="avatar" img-class="bh-mini-avatar" :lazy="false" />
                     <span>{{ item.authorName }}</span>
                   </span>
                   <span>{{ item.pubTime }}</span>
@@ -254,7 +260,7 @@ const favPlayAllUrl = computed(() =>
             :target="target"
           >
             <div class="bh-thumb-wrap">
-              <img v-if="item.cover" class="bh-thumb-img" :src="item.cover" :alt="item.title" loading="lazy" referrerpolicy="no-referrer" />
+              <MediaImage :src="item.cover" variant="thumb" img-class="bh-thumb-img" />
               <span v-if="item.duration" class="bh-thumb-badge">{{ item.duration }}</span>
             </div>
             <div class="bh-media-info">
@@ -296,7 +302,7 @@ const favPlayAllUrl = computed(() =>
           :target="target"
         >
           <div class="bh-thumb-wrap">
-            <img v-if="item.cover" class="bh-thumb-img" :src="item.cover" :alt="item.title" loading="lazy" referrerpolicy="no-referrer" />
+            <MediaImage :src="item.cover" variant="thumb" img-class="bh-thumb-img" />
             <span v-if="item.duration" class="bh-thumb-badge">{{ item.duration }}</span>
             <div v-if="item.progressPercent > 0" class="bh-thumb-progress">
               <div class="bh-thumb-progress-fill" :style="{ width: item.progressPercent + '%' }"></div>
@@ -362,7 +368,7 @@ const favPlayAllUrl = computed(() =>
           :target="target"
         >
           <div class="bh-thumb-wrap">
-            <img v-if="item.cover" class="bh-thumb-img" :src="item.cover" :alt="item.title" loading="lazy" referrerpolicy="no-referrer" />
+            <MediaImage :src="item.cover" variant="thumb" img-class="bh-thumb-img" />
             <span v-if="item.badge || item.duration" class="bh-thumb-badge">{{ item.badge || item.duration }}</span>
             <div v-if="item.progressPercent > 0" class="bh-thumb-progress">
               <div class="bh-thumb-progress-fill" :style="{ width: item.progressPercent + '%' }"></div>

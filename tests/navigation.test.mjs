@@ -1513,3 +1513,262 @@ test('dynamics tab switching runs fade-out and fade-in transition and renders te
   assert.equal(root.querySelector('.bh-thumb-wrap'), null, 'Text-only dynamic should render without cover wrap')
   assert.ok(root.querySelector('.bh-media-card.is-text-only'), 'Text-only dynamic should apply is-text-only spacing class')
 })
+
+test('media images show loading shimmer, transition on load, and render TV/avatar fallback without broken img on error', async t => {
+  const fx = await createFixture(t, {
+    cookie: 'DedeUserID=42',
+    apiResponses: {
+      '/x/web-interface/nav': {
+        code: 0,
+        data: { isLogin: true, mid: 42, uname: 'Carleo', face: '' },
+      },
+      'feed/all?type=video': {
+        code: 0,
+        data: {
+          update_baseline: '801',
+          items: [
+            {
+              id_str: '801',
+              modules: {
+                module_author: { name: 'UP1', face: 'https://i0.hdslb.com/bfs/face/u1.jpg', pub_time: '刚刚' },
+                module_dynamic: { major: { archive: { bvid: 'BV1ok', title: '正常封面视频', cover: 'https://i0.hdslb.com/bfs/archive/ok.jpg' } } },
+              },
+            },
+            {
+              id_str: '802',
+              modules: {
+                module_author: { name: 'UP2', face: 'https://i0.hdslb.com/bfs/face/bad.jpg', pub_time: '1分钟前' },
+                module_dynamic: { major: { archive: { bvid: 'BV1bad', title: '裂图封面视频', cover: 'https://i0.hdslb.com/bfs/archive/bad.jpg' } } },
+              },
+            },
+          ],
+        },
+      },
+    },
+  })
+
+  const root = fx.document.getElementById('bewly-header-v3-host').shadowRoot
+  root.querySelector('[aria-label="动态"]').dispatchEvent(new fx.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  await tick(30)
+
+  const thumbs = [...root.querySelectorAll('.bh-thumb-wrap .bh-media-img-box.is-thumb')]
+  assert.equal(thumbs.length, 2)
+  assert.ok(thumbs[0].classList.contains('is-loading'), 'Unloaded cover should start in loading shimmer state')
+  assert.ok(thumbs[0].querySelector('.bh-ph-tv-svg'), 'Loading cover should display TV placeholder')
+  assert.equal(thumbs[0].querySelector('img').getAttribute('alt'), '', 'Cover img should keep empty alt to avoid ugly broken text')
+
+  // First cover loads cleanly
+  thumbs[0].querySelector('img').dispatchEvent(new fx.window.Event('load'))
+  await tick(10)
+  assert.ok(thumbs[0].classList.contains('is-loaded'))
+  assert.ok(thumbs[0].querySelector('img.is-loaded'))
+  assert.equal(thumbs[0].querySelector('.bh-ph-tv-svg'), null, 'Placeholder should unmount once loaded')
+
+  // Second cover and avatar fail to load -> raw img removed, TV/avatar fallback shown
+  thumbs[1].querySelector('img').dispatchEvent(new fx.window.Event('error'))
+  const avatars = [...root.querySelectorAll('.bh-media-author .bh-media-img-box.is-avatar')]
+  avatars[1].querySelector('img').dispatchEvent(new fx.window.Event('error'))
+  await tick(10)
+  assert.ok(thumbs[1].classList.contains('is-error'))
+  assert.equal(thumbs[1].querySelector('img'), null, 'Broken cover img must be removed to avoid browser broken icon')
+  assert.ok(thumbs[1].querySelector('.bh-ph-tv-svg'), 'Errored cover should display TV fallback icon')
+  assert.ok(avatars[1].classList.contains('is-error'))
+  assert.equal(avatars[1].querySelector('img'), null)
+  assert.ok(avatars[1].querySelector('.bh-ph-avatar-svg'), 'Errored avatar should display silhouette fallback')
+})
+
+test('dynamic page in-place read clears other tabs red dot permanently and beats in-flight unread races', async t => {
+  const sharedLocal = { values: { bewly_dyn_baseline_42: '1000' }, tabs: new Set() }
+  let serverBaseline = '1000'
+  const baseNav = { code: 0, data: { isLogin: true, mid: 42, uname: 'Carleo', face: '' } }
+
+  const makeFetch = (fx, { delayUpdate } = {}) => {
+    const orig = fx.window.fetch
+    fx.window.fetch = async (url, init) => {
+      const s = String(url)
+      if (s.includes('/x/web-interface/nav')) return { ok: true, status: 200, json: async () => baseNav }
+      if (s.includes('/x/polymer/web-dynamic/v1/feed/all/update')) {
+        if (delayUpdate) await delayUpdate
+        const parsed = new URL(s)
+        const base = parsed.searchParams.get('update_baseline') || ''
+        const num = Number(serverBaseline) > Number(base) ? 4 : 0
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: { update_num: num } }) }
+      }
+      if (s.includes('/x/polymer/web-dynamic/v1/feed/all?type=all')) {
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: { update_baseline: serverBaseline, items: [] } }) }
+      }
+      return orig(url, init)
+    }
+  }
+
+  // Initially server has new dynamics up to 2000 while baseline is 1000
+  serverBaseline = '2000'
+  const tabA = await createFixture(t, { url: 'https://www.bilibili.com/', cookie: 'DedeUserID=42', sharedLocal })
+  makeFetch(tabA)
+
+  // Open an already-loaded dynamic page tab (baseline starts at 2000 after first load, then new dynamic 3000 arrives)
+  const tabDyn = await createFixture(t, { url: 'https://t.bilibili.com/', cookie: 'DedeUserID=42', sharedLocal })
+  makeFetch(tabDyn)
+
+  // New dynamic 3000 arrives -> Tab A gets red dot 4 on fresh tab
+  serverBaseline = '3000'
+  sharedLocal.values.bewly_dyn_baseline_42 = '2000'
+  const tabOther = await createFixture(t, {
+    url: 'https://www.bilibili.com/video/BV1test',
+    cookie: 'DedeUserID=42',
+    sharedLocal,
+    apiResponses: {
+      '/x/web-interface/nav': baseNav,
+      '/x/polymer/web-dynamic/v1/feed/all/update': { code: 0, data: { update_num: 4 } },
+      '/x/msgfeed/unread': { code: 0, data: { reply: 1, at: 0, like: 0, sys_msg: 0 } },
+    },
+  })
+  const rootOther = tabOther.document.getElementById('bewly-header-v3-host').shadowRoot
+  const dynBadgeOther = () => rootOther.querySelector('[aria-label="动态"] .bh-badge')
+  assert.equal(dynBadgeOther()?.textContent.trim(), '4', 'Other tab should initially show dynamics red dot')
+
+  // User clicks Bilibili's in-page "有新动态，点击查看" notification on already-open t.bilibili.com
+  const notif = tabDyn.document.createElement('div')
+  notif.className = 'bili-dyn-list-notification'
+  tabDyn.document.body.append(notif)
+  notif.click()
+  await tick(40)
+
+  assert.equal(sharedLocal.values.bewly_dyn_baseline_42, '3000', 'Dynamic page click should advance baseline to 3000')
+  assert.equal(dynBadgeOther(), null, 'Other tab red dot should clear immediately via storage sync')
+
+  // Hovering Messages on other tab within 45s MUST NOT resurrect cached dynamicsTotal=4
+  tabOther.window.fetch = async url => {
+    const s = String(url)
+    if (s.includes('/x/polymer/web-dynamic/v1/feed/all/update')) {
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: { update_num: 0 } }) }
+    }
+    return { ok: true, status: 200, json: async () => ({ code: 0, data: {} }) }
+  }
+  rootOther.querySelector('[aria-label="消息"]').dispatchEvent(new tabOther.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  await tick(30)
+  assert.equal(dynBadgeOther(), null, 'Opening messages panel must not resurrect stale dynamics red dot from unread cache')
+
+  // In-flight race: Tab C starts unread fetch at baseline 3000 while server returns 4,
+  // but baseline advances to 4000 before Tab C's response arrives -> Tab C must end with 0 red dot
+  let releaseRace
+  const raceGate = new Promise(resolve => { releaseRace = resolve })
+  const tabRace = await createFixture(t, { url: 'https://www.bilibili.com/', cookie: 'DedeUserID=42', sharedLocal })
+  const origRaceFetch = tabRace.window.fetch
+  tabRace.window.fetch = async (url, init) => {
+    const s = String(url)
+    if (s.includes('/x/polymer/web-dynamic/v1/feed/all/update')) {
+      await raceGate
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: { update_num: 4 } }) }
+    }
+    return origRaceFetch(url, init)
+  }
+  // Force unread fetch on tabRace via messages trigger after clearing its unread cache
+  tabRace.window.chrome.storage.local.set({ bewly_dyn_baseline_42: '3000' })
+  await tick(10)
+  const rootRace = tabRace.document.getElementById('bewly-header-v3-host').shadowRoot
+  rootRace.querySelector('[aria-label="消息"]').dispatchEvent(new tabRace.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  await tick(15)
+  // Another tab advances baseline to 4000 while tabRace's unread request is still in flight
+  tabDyn.window.chrome.storage.local.set({ bewly_dyn_baseline_42: '4000' })
+  await tick(10)
+  releaseRace()
+  await tick(30)
+  assert.equal(rootRace.querySelector('[aria-label="动态"] .bh-badge'), null, 'Stale in-flight unread response must not restore red dot after baseline advanced')
+})
+
+test('video tab clears only seen videos, keeps dot on all-tab for unseen posts, and syncs native bp_t_offset cookie', async t => {
+  const sharedLocal = { values: { bewly_dyn_baseline_42: '1000' }, tabs: new Set() }
+  const makeApi = () => ({
+    '/x/web-interface/nav': {
+      code: 0,
+      data: { isLogin: true, mid: 42, uname: 'Carleo', face: '' },
+    },
+    'feed/all?type=video': {
+      code: 0,
+      data: {
+        update_baseline: '2000',
+        items: [{
+          id_str: '2000',
+          modules: {
+            module_author: { name: '视频UP', pub_time: '刚刚' },
+            module_dynamic: { major: { archive: { bvid: 'BV1v', title: '最新视频' } } },
+          },
+        }],
+      },
+    },
+    'feed/all?type=all': {
+      code: 0,
+      data: {
+        update_baseline: '3000',
+        items: [{
+          id_str: '3000',
+          modules: {
+            module_author: { name: '图文UP', pub_time: '刚刚' },
+            module_dynamic: { desc: { text: '最新图文动态' } },
+          },
+        }],
+      },
+    },
+  })
+
+  const hookDynamicUpdate = fx => {
+    const orig = fx.window.fetch
+    fx.window.fetch = async (url, init) => {
+      const s = String(url)
+      if (s.includes('/x/polymer/web-dynamic/v1/feed/all/update')) {
+        const base = Number(new URL(s).searchParams.get('update_baseline') || '0')
+        const count = base < 2000 ? 2 : base < 3000 ? 1 : 0
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: { update_num: count } }) }
+      }
+      return orig(url, init)
+    }
+  }
+
+  // Override fetch immediately via custom apiResponses for initial load: baseline 1000 -> 2 unread (video 2000 + text 3000)
+  const fx = await createFixture(t, {
+    url: 'https://www.bilibili.com/',
+    cookie: 'DedeUserID=42',
+    sharedLocal,
+    apiResponses: { ...makeApi(), '/x/polymer/web-dynamic/v1/feed/all/update': { code: 0, data: { update_num: 2 } } },
+  })
+  const peer = await createFixture(t, {
+    url: 'https://www.bilibili.com/video/BV1peer',
+    cookie: 'DedeUserID=42',
+    sharedLocal,
+    apiResponses: { ...makeApi(), '/x/polymer/web-dynamic/v1/feed/all/update': { code: 0, data: { update_num: 2 } } },
+  })
+  hookDynamicUpdate(fx)
+  hookDynamicUpdate(peer)
+
+  const root = fx.document.getElementById('bewly-header-v3-host').shadowRoot
+  const peerRoot = peer.document.getElementById('bewly-header-v3-host').shadowRoot
+  const dynTrigger = root.querySelector('[aria-label="动态"]')
+  assert.equal(dynTrigger.querySelector('.bh-badge')?.textContent.trim(), '2')
+  assert.equal(peerRoot.querySelector('[aria-label="动态"] .bh-badge')?.textContent.trim(), '2')
+
+  // Opening dynamics on 视频动态 sees video 2000 -> baseline advances to 2000, unread drops 2 -> 1, and 综合 tab shows red dot
+  dynTrigger.dispatchEvent(new fx.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  await tick(40)
+  assert.equal(sharedLocal.values.bewly_dyn_baseline_42, '2000', 'Video tab should only advance baseline to seen video 2000')
+  assert.equal(dynTrigger.querySelector('.bh-badge')?.textContent.trim(), '1', 'Unseen non-video dynamic should keep red dot at 1')
+  assert.equal(peerRoot.querySelector('[aria-label="动态"] .bh-badge')?.textContent.trim(), '1', 'Peer tab should sync remaining unread count 1')
+  assert.ok(root.querySelector('.bh-panel-tab .bh-tab-dot'), '综合 tab should show small red dot for unseen non-video dynamic')
+  assert.ok(fx.document.cookie.includes('bp_t_offset_42=2000'), 'Should mirror seen baseline to native bp_t_offset cookie')
+
+  // Clicking 综合 sees text dynamic 3000 -> baseline advances to 3000, dot and topbar badge clear across all tabs
+  root.querySelectorAll('.bh-panel-tab')[1].click()
+  await tick(40)
+  assert.equal(sharedLocal.values.bewly_dyn_baseline_42, '3000')
+  assert.equal(dynTrigger.querySelector('.bh-badge'), null)
+  assert.equal(peerRoot.querySelector('[aria-label="动态"] .bh-badge'), null)
+  assert.equal(root.querySelector('.bh-panel-tab .bh-tab-dot'), null)
+  assert.ok(fx.document.cookie.includes('bp_t_offset_42=3000'))
+
+  // If Bilibili native page later advances bp_t_offset_42=4500 in cookie, returning to tab syncs it to storage immediately
+  Object.defineProperty(fx.document, 'hidden', { configurable: true, value: false })
+  fx.document.cookie = 'bp_t_offset_42=4500; path=/; domain=.bilibili.com'
+  fx.document.dispatchEvent(new fx.window.Event('visibilitychange'))
+  await tick(30)
+  assert.equal(sharedLocal.values.bewly_dyn_baseline_42, '4500', 'Visibility return should pick up newer native bp_t_offset cookie')
+})

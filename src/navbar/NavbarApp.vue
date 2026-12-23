@@ -11,7 +11,9 @@ import {
   clearApiCache,
   DYNAMICS_TAB_STORAGE_KEY,
   dynamicBaselineKey,
+  dynamicUnreadKey,
   fetchDynamics,
+  fetchDynamicsUpdateCount,
   fetchFavoriteFolders,
   fetchFavoriteItems,
   fetchHistory,
@@ -22,9 +24,11 @@ import {
   fetchWatchLater,
   getCachedNavUser,
   getCookieUid,
+  getDynamicBaseline,
   getSavedDynamicsTab,
   markDynamicsRead,
   normalizeDynamicsTab,
+  pickLatestDynamicBaseline,
   removeWatchLater,
   saveDynamicBaseline,
   saveDynamicsTab,
@@ -38,6 +42,7 @@ const BLANK_IDS = new Set(['blank1', 'blank2', 'blank3', 'blank4'])
 const OPEN_DELAY_MS = 200
 const CLOSE_DELAY_MS = 200
 const SWITCH_DELAY_MS = 130
+const UNREAD_POLL_INTERVAL_MS = 60_000
 
 const headerRef = ref(null)
 const activePanel = ref(null)
@@ -102,6 +107,7 @@ const unread = reactive({
 let openTimer = null
 let closeTimer = null
 let idleTimer = null
+let unreadPollTimer = null
 
 const hiddenSet = computed(() => new Set(props.state.settings.hiddenItems || []))
 
@@ -246,11 +252,69 @@ function onDynamicsRead() {
   }
 }
 
+async function refreshUnread(force = false) {
+  if (!user.isLogin || !user.mid) return
+  try {
+    const counts = await fetchUnreadCounts(force, user.mid)
+    Object.assign(unread, counts)
+    if (props.state.site.isDynamic) unread.dynamicsTotal = 0
+  } catch {
+    // 静默忽略网络错误
+  }
+}
+
+function startUnreadPolling() {
+  if (unreadPollTimer !== null) return
+  unreadPollTimer = setInterval(() => {
+    if (!document.hidden && user.isLogin && user.mid) {
+      refreshUnread(true)
+    }
+  }, UNREAD_POLL_INTERVAL_MS)
+}
+
+function syncDynamicPageRead() {
+  if (!props.state.site.isDynamic) return
+  const uid = user.mid || getCookieUid()
+  if (!uid) return
+  unread.dynamicsTotal = 0
+  markDynamicsRead(uid)
+}
+
+function onDocumentVisibilityChange() {
+  if (document.hidden) return
+  if (props.state.site.isDynamic) {
+    syncDynamicPageRead()
+    return
+  }
+  const uid = user.mid || getCookieUid()
+  if (uid) {
+    // 若 B 站原生动态页已推进 bp_t_offset cookie，切回前台时立即同步到 storage 并重检未读数
+    getDynamicBaseline(uid)
+      .then(() => refreshUnread(false))
+      .catch(() => {})
+  }
+}
+
+function onDynamicPageClick(event) {
+  if (event.target?.closest?.('.bili-dyn-list-notification, .bili-dyn-up-list__item')) {
+    syncDynamicPageRead()
+  }
+}
+
 function onLocalStorageChange(changes, area) {
   if (area !== 'local') return
   const uid = user.mid || getCookieUid()
-  if (uid && changes[dynamicBaselineKey(uid)]) {
-    unread.dynamicsTotal = 0
+  const baseKey = uid ? dynamicBaselineKey(uid) : ''
+  const unreadKey = uid ? dynamicUnreadKey(uid) : ''
+  if (uid && (changes[baseKey] || changes[unreadKey])) {
+    clearApiCache('unread')
+    if (changes[unreadKey]) {
+      unread.dynamicsTotal = props.state.site.isDynamic
+        ? 0
+        : Math.max(0, Number(changes[unreadKey].newValue ?? 0))
+    } else if (changes[baseKey]) {
+      unread.dynamicsTotal = 0
+    }
   }
   if (changes[DYNAMICS_TAB_STORAGE_KEY]) {
     dynamicsTabLocked = true
@@ -303,9 +367,8 @@ async function loadInitialUser() {
         unread.dynamicsTotal = 0
         await markDynamicsRead(info.mid)
       }
-      const counts = await fetchUnreadCounts(false, info.mid)
-      Object.assign(unread, counts)
-      if (props.state.site.isDynamic) unread.dynamicsTotal = 0
+      await refreshUnread(false)
+      startUnreadPolling()
     }
   } catch {
     authResolving.value = false
@@ -316,10 +379,7 @@ async function loadPanelData(panel, force = false) {
   if (!panel || panel === 'categories' || panel === 'upload') return
   if (panel === 'messages') {
     if (!user.isLogin) return
-    try {
-      const counts = await fetchUnreadCounts(force, user.mid)
-      Object.assign(unread, counts)
-    } catch {}
+    await refreshUnread(force)
     return
   }
   if (panel === 'userInfo') {
@@ -333,21 +393,44 @@ async function loadPanelData(panel, force = false) {
 
   if (panel === 'dynamics') {
     const seq = ++requestSeq.dynamics
-    unread.dynamicsTotal = 0
     panelLoading.dynamics = true
     if (dynamicsTabReady) {
       await dynamicsTabReady
       if (requestSeq.dynamics !== seq) return
     }
     const tab = dynamicsTab.value
+    if (tab === 'all') {
+      unread.dynamicsTotal = 0
+      clearApiCache('unread')
+    }
     try {
       const result = await fetchDynamics(tab, force)
       if (requestSeq.dynamics === seq && dynamicsTab.value === tab) {
         dynamicsByTab[tab] = result.items || []
         const uid = user.mid || getCookieUid()
-        if (uid && result.baseline) {
+        if (uid) {
           clearApiCache('unread')
-          saveDynamicBaseline(uid, result.baseline).catch(() => {})
+          if (tab === 'all') {
+            unread.dynamicsTotal = 0
+            saveDynamicBaseline(uid, result.baseline || '', 0).catch(() => {})
+          } else {
+            // 在视频动态标签下仅推进到已看到的最新视频基线；先算出剩余未读数再一次性落盘，避免红点闪零
+            const existingBaseline = await getDynamicBaseline(uid)
+            const nextBaseline = pickLatestDynamicBaseline(existingBaseline, result.baseline)
+            let remaining = 0
+            if (nextBaseline) {
+              try {
+                remaining = await fetchDynamicsUpdateCount(nextBaseline)
+              } catch {
+                remaining = unread.dynamicsTotal
+              }
+            }
+            if (requestSeq.dynamics === seq && dynamicsTab.value === tab) {
+              const nextUnread = props.state.site.isDynamic ? 0 : remaining
+              unread.dynamicsTotal = nextUnread
+              saveDynamicBaseline(uid, nextBaseline, nextUnread).catch(() => {})
+            }
+          }
         }
       }
     } catch {
@@ -489,6 +572,10 @@ onMounted(() => {
   hydrateDynamicsTab()
   hydrateCachedUser()
   chrome.storage?.onChanged?.addListener?.(onLocalStorageChange)
+  document.addEventListener('visibilitychange', onDocumentVisibilityChange)
+  if (props.state.site.isDynamic) {
+    document.addEventListener('click', onDynamicPageClick, true)
+  }
   if (typeof requestIdleCallback === 'function') {
     idleTimer = requestIdleCallback(() => loadInitialUser())
   } else {
@@ -499,8 +586,12 @@ onMounted(() => {
 onBeforeUnmount(() => {
   cancelOpen()
   cancelClose()
+  clearInterval(unreadPollTimer)
+  unreadPollTimer = null
   window.removeEventListener('resize', clampOpenPanel)
   document.removeEventListener('keydown', onKeydown)
+  document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
+  document.removeEventListener('click', onDynamicPageClick, true)
   if (chrome.runtime?.id) {
     chrome.storage?.onChanged?.removeListener?.(onLocalStorageChange)
   }

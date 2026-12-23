@@ -17,6 +17,7 @@ export const HISTORY_STORAGE_KEY = 'bewly_search_history'
 export const DYNAMICS_TAB_STORAGE_KEY = 'bewly_dynamics_tab'
 const USER_CACHE_KEY = 'bewly_user_cache'
 const DYNAMIC_BASELINE_PREFIX = 'bewly_dyn_baseline_'
+const DYNAMIC_UNREAD_PREFIX = 'bewly_dyn_unread_'
 const MAX_SEARCH_HISTORY = 20
 const DYNAMIC_FEED_FEATURES =
   'itemOpusStyle,listOnlyfans,opusBigCover,onlyfansVote,forwardListHidden,decorationCard,commentsNewVersion,onlyfansAssetsV2,ugcDelete,onlyfansQaCard'
@@ -78,13 +79,17 @@ function readLocalStorage(key, fallback) {
   return Promise.resolve(fallback)
 }
 
-function writeLocalStorage(key, value) {
+function writeLocalPatch(patch) {
   if (typeof chrome !== 'undefined' && chrome.storage?.local) {
     return new Promise(resolve => {
-      chrome.storage.local.set({ [key]: value }, resolve)
+      chrome.storage.local.set(patch, resolve)
     })
   }
   return Promise.resolve()
+}
+
+function writeLocalStorage(key, value) {
+  return writeLocalPatch({ [key]: value })
 }
 
 export async function getCachedNavUser() {
@@ -120,10 +125,44 @@ export function dynamicBaselineKey(mid) {
   return `${DYNAMIC_BASELINE_PREFIX}${mid}`
 }
 
+export function dynamicUnreadKey(mid) {
+  return `${DYNAMIC_UNREAD_PREFIX}${mid}`
+}
+
+function getCookieDynamicBaseline(mid) {
+  if (!mid || typeof document === 'undefined') return ''
+  const re = new RegExp(`(?:^|;\\s*)bp_t_offset_${mid}=([^;]+)`, 'g')
+  let best = ''
+  for (const match of (document.cookie || '').matchAll(re)) {
+    const val = decodeURIComponent(match[1]).trim()
+    if (val && (!best || compareNumericId(val, best) > 0)) best = val
+  }
+  return best
+}
+
+function writeCookieDynamicBaseline(mid, baseline) {
+  if (!mid || !baseline || typeof document === 'undefined') return
+  const value = encodeURIComponent(String(baseline).trim())
+  const host = (typeof location !== 'undefined' && location.hostname) || ''
+  const domainPart = host === 'bilibili.com' || host.endsWith('.bilibili.com') ? '; domain=.bilibili.com' : ''
+  try {
+    document.cookie = `bp_t_offset_${mid}=${value}; path=/${domainPart}; max-age=2592000; SameSite=Lax`
+  } catch {
+    // 忽略受限文档下的 cookie 写入异常
+  }
+}
+
 export async function getDynamicBaseline(mid) {
   if (!mid) return ''
-  const val = await readLocalStorage(dynamicBaselineKey(mid), '')
-  return typeof val === 'string' ? val : ''
+  const stored = await readLocalStorage(dynamicBaselineKey(mid), '')
+  const localVal = typeof stored === 'string' ? stored.trim() : ''
+  const cookieVal = getCookieDynamicBaseline(mid)
+  if (cookieVal && (!localVal || compareNumericId(cookieVal, localVal) > 0)) {
+    clearApiCache('unread')
+    await writeLocalStorage(dynamicBaselineKey(mid), cookieVal).catch(() => {})
+    return cookieVal
+  }
+  return localVal
 }
 
 function compareNumericId(a, b) {
@@ -138,6 +177,14 @@ function compareNumericId(a, b) {
     return ba === bb ? 0 : ba > bb ? 1 : -1
   }
   return sa.localeCompare(sb)
+}
+
+export function pickLatestDynamicBaseline(a, b) {
+  const sa = String(a || '').trim()
+  const sb = String(b || '').trim()
+  if (!sa) return sb
+  if (!sb) return sa
+  return compareNumericId(sa, sb) >= 0 ? sa : sb
 }
 
 export function normalizeDynamicsTab(tab) {
@@ -169,13 +216,44 @@ function normalizeJumpUrl(url, fallback = '') {
   return trimmed
 }
 
-export async function saveDynamicBaseline(mid, baseline) {
-  if (!mid || !baseline) return
-  const next = String(baseline).trim()
-  if (!next) return
-  const existing = await getDynamicBaseline(mid)
-  if (existing && compareNumericId(next, existing) <= 0) return
-  await writeLocalStorage(dynamicBaselineKey(mid), next)
+export async function saveDynamicBaseline(mid, baseline, unreadCount) {
+  if (!mid) return
+  const next = String(baseline || '').trim()
+  const hasUnread = typeof unreadCount === 'number' && Number.isFinite(unreadCount)
+  const normalizedUnread = hasUnread ? Math.max(0, Math.floor(unreadCount)) : undefined
+  const patch = {}
+
+  if (next) {
+    const existing = await getDynamicBaseline(mid)
+    if (existing && compareNumericId(next, existing) <= 0) {
+      const cookieVal = getCookieDynamicBaseline(mid)
+      if (!cookieVal || compareNumericId(existing, cookieVal) > 0) {
+        writeCookieDynamicBaseline(mid, existing)
+      }
+    } else {
+      writeCookieDynamicBaseline(mid, next)
+      patch[dynamicBaselineKey(mid)] = next
+    }
+  }
+
+  if (hasUnread) {
+    patch[dynamicUnreadKey(mid)] = normalizedUnread
+  }
+
+  if (!Object.keys(patch).length) return
+  await writeLocalPatch(patch)
+}
+
+export async function fetchDynamicsUpdateCount(baseline) {
+  if (!baseline) return 0
+  const json = await requestJson(
+    `https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all/update?type=all&update_baseline=${encodeURIComponent(baseline)}`,
+    { cache: 'no-store' },
+  )
+  if (typeof json?.code === 'number' && json.code !== 0) {
+    throw new Error(json.message || `Dynamics update API error ${json.code}`)
+  }
+  return Math.max(0, Number(json?.data?.update_num ?? 0))
 }
 
 const PROXY_ONLY_HOSTS = new Set(['s.search.bilibili.com', 'passport.bilibili.com'])
@@ -327,6 +405,13 @@ export async function fetchUnreadCounts(force = false, mid = 0) {
   let dynamicsTotal = 0
   if (baseline) {
     dynamicsTotal = Number(dynData.update_num ?? 0)
+    // 请求飞行期间若其他标签页已推进已读基线，避免旧响应把红点重新写回
+    if (dynamicsTotal > 0 && uid) {
+      const latestBaseline = await getDynamicBaseline(uid)
+      if (latestBaseline && compareNumericId(latestBaseline, baseline) > 0) {
+        dynamicsTotal = 0
+      }
+    }
   } else if (uid) {
     const initBaseline = dynData.update_baseline || dynData.items?.[0]?.id_str || ''
     if (initBaseline) saveDynamicBaseline(uid, initBaseline).catch(() => {})
@@ -355,13 +440,13 @@ export async function markDynamicsRead(mid, latestBaseline = '') {
   if (!uid) return
   clearApiCache('unread')
   if (latestBaseline) {
-    await saveDynamicBaseline(uid, latestBaseline)
+    await saveDynamicBaseline(uid, latestBaseline, 0)
     return
   }
   try {
     const json = await requestJson(buildDynamicsFeedUrl('all'), { cache: 'no-store' })
     const baseline = json?.data?.update_baseline || json?.data?.items?.[0]?.id_str || ''
-    if (baseline) await saveDynamicBaseline(uid, baseline)
+    if (baseline) await saveDynamicBaseline(uid, baseline, 0)
   } catch {
     // 静默忽略网络错误
   }
