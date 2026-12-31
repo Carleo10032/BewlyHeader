@@ -1652,23 +1652,32 @@ test('dynamic page in-place read clears other tabs red dot permanently and beats
   // In-flight race: Tab C starts unread fetch at baseline 3000 while server returns 4,
   // but baseline advances to 4000 before Tab C's response arrives -> Tab C must end with 0 red dot
   let releaseRace
+  let dynamicRaceStarted = false
   const raceGate = new Promise(resolve => { releaseRace = resolve })
-  const tabRace = await createFixture(t, { url: 'https://www.bilibili.com/', cookie: 'DedeUserID=42', sharedLocal })
+  const tabRace = await createFixture(t, {
+    url: 'https://www.bilibili.com/',
+    cookie: 'DedeUserID=42',
+    sharedLocal,
+    apiResponses: { '/x/web-interface/nav': baseNav },
+  })
   const origRaceFetch = tabRace.window.fetch
   tabRace.window.fetch = async (url, init) => {
     const s = String(url)
     if (s.includes('/x/polymer/web-dynamic/v1/feed/all/update')) {
+      dynamicRaceStarted = true
       await raceGate
       return { ok: true, status: 200, json: async () => ({ code: 0, data: { update_num: 4 } }) }
     }
     return origRaceFetch(url, init)
   }
-  // Force unread fetch on tabRace via messages trigger after clearing its unread cache
+  // Force dynamic unread fetch on tabRace via visibility return after clearing its dynamic cache
   tabRace.window.chrome.storage.local.set({ bewly_dyn_baseline_42: '3000' })
   await tick(10)
   const rootRace = tabRace.document.getElementById('bewly-header-v3-host').shadowRoot
-  rootRace.querySelector('[aria-label="消息"]').dispatchEvent(new tabRace.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  Object.defineProperty(tabRace.document, 'hidden', { configurable: true, value: false })
+  tabRace.document.dispatchEvent(new tabRace.window.Event('visibilitychange'))
   await tick(15)
+  assert.equal(dynamicRaceStarted, true, 'Visibility return should start dynamic unread request after cache clear')
   // Another tab advances baseline to 4000 while tabRace's unread request is still in flight
   tabDyn.window.chrome.storage.local.set({ bewly_dyn_baseline_42: '4000' })
   await tick(10)
@@ -1771,4 +1780,210 @@ test('video tab clears only seen videos, keeps dot on all-tab for unseen posts, 
   fx.document.dispatchEvent(new fx.window.Event('visibilitychange'))
   await tick(30)
   assert.equal(sharedLocal.values.bewly_dyn_baseline_42, '4500', 'Visibility return should pick up newer native bp_t_offset cookie')
+})
+
+test('messages red dot force-refreshes on open/visibility/message-page activity, syncs across tabs, and follows native click behavior', async t => {
+  const sharedLocal = { values: {}, tabs: new Set() }
+  const baseNav = { code: 0, data: { isLogin: true, mid: 42, uname: 'Carleo', face: '' } }
+  let serverFeed = { reply: 2, at: 1, like: 0, sys_msg: 0 }
+  let serverWhisper = { follow_unread: 1, unfollow_unread: 0 }
+  let failWhisper = false
+  const fetchCaches = []
+
+  const attachDynamicMessageApi = fx => {
+    const origFetch = fx.window.fetch
+    fx.window.fetch = async (url, init) => {
+      const s = String(url)
+      if (s.includes('/x/msgfeed/unread')) {
+        fetchCaches.push(init?.cache)
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: { ...serverFeed } }) }
+      }
+      if (s.includes('/session_svr/single_unread')) {
+        fetchCaches.push(init?.cache)
+        if (failWhisper) throw new Error('network error')
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: { ...serverWhisper } }) }
+      }
+      return origFetch(url, init)
+    }
+    const origSendMessage = fx.window.chrome.runtime.sendMessage
+    fx.window.chrome.runtime.sendMessage = (msg, cb) => {
+      if (msg?.type === 'bewly-api' && String(msg.url).includes('/session_svr/single_unread') && failWhisper) {
+        setTimeout(() => cb({ ok: false, status: 0, error: 'network error' }), 0)
+        return
+      }
+      return origSendMessage(msg, cb)
+    }
+  }
+
+  const initialResponses = {
+    '/x/web-interface/nav': baseNav,
+    '/x/msgfeed/unread': { code: 0, data: { ...serverFeed } },
+    '/session_svr/single_unread': { code: 0, data: { ...serverWhisper } },
+  }
+
+  const tabHome = await createFixture(t, {
+    url: 'https://www.bilibili.com/',
+    cookie: 'DedeUserID=42',
+    sharedLocal,
+    apiResponses: initialResponses,
+  })
+  const tabDyn = await createFixture(t, {
+    url: 'https://t.bilibili.com/',
+    cookie: 'DedeUserID=42',
+    sharedLocal,
+    apiResponses: initialResponses,
+  })
+  attachDynamicMessageApi(tabHome)
+  attachDynamicMessageApi(tabDyn)
+
+  const homeRoot = tabHome.document.getElementById('bewly-header-v3-host').shadowRoot
+  const dynRoot = tabDyn.document.getElementById('bewly-header-v3-host').shadowRoot
+  const msgBadge = root => root.querySelector('[aria-label="消息"] .bh-badge')?.textContent.trim() ?? null
+
+  assert.equal(msgBadge(homeRoot), '4', 'Home tab should show total unread messages (2+1+1)')
+  assert.equal(msgBadge(dynRoot), '4', 'Dynamic page tab should also show total unread messages')
+
+  // Server clears reply (4 -> 2). Opening messages panel on tabHome bypasses 45s cache, uses no-store, and broadcasts to tabDyn
+  serverFeed = { reply: 0, at: 1, like: 0, sys_msg: 0 }
+  homeRoot.querySelector('[aria-label="消息"]').dispatchEvent(new tabHome.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  await tick(40)
+  assert.equal(msgBadge(homeRoot), '2', 'Opening messages panel should force-refresh unread count')
+  assert.equal(msgBadge(dynRoot), '2', 'Other open tabs should sync updated message count via storage')
+  assert.ok(fetchCaches.every(c => c === 'no-store'), 'Message unread API requests should bypass HTTP cache with no-store')
+
+  // Clicking "@ 我的" optimistically clears only "at" (2 -> 1) and syncs across tabs; clicking "我的消息" keeps dm intact
+  const menuRows = [...homeRoot.querySelectorAll('.bh-messages-panel .bh-menu-row')]
+  const atRow = menuRows.find(el => el.textContent.includes('@ 我的'))
+  const dmRow = menuRows.find(el => el.textContent.includes('我的消息'))
+  atRow.addEventListener('click', e => e.preventDefault(), { once: true })
+  atRow.dispatchEvent(new tabHome.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+  await tick(30)
+  assert.equal(msgBadge(homeRoot), '1', 'Clicking @ 我的 should clear its own unread optimistically while preserving dm')
+  assert.equal(msgBadge(dynRoot), '1', 'Optimistic category clear should propagate to other tabs')
+
+  dmRow.addEventListener('click', e => e.preventDefault(), { once: true })
+  dmRow.dispatchEvent(new tabHome.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+  await tick(20)
+  assert.equal(msgBadge(homeRoot), '1', 'Clicking 我的消息 must not blindly clear unread private messages')
+
+  // Returning to dynamic page (visibilitychange) still force-refreshes messages instead of returning early
+  serverFeed = { reply: 0, at: 0, like: 0, sys_msg: 0 }
+  serverWhisper = { follow_unread: 3, unfollow_unread: 0 }
+  Object.defineProperty(tabDyn.document, 'hidden', { configurable: true, value: false })
+  tabDyn.document.dispatchEvent(new tabDyn.window.Event('visibilitychange'))
+  await tick(40)
+  assert.equal(msgBadge(dynRoot), '3', 'Visibility return on t.bilibili.com must refresh messages')
+  assert.equal(msgBadge(homeRoot), '3', 'Refreshed count from dynamic tab should sync to home tab')
+
+  // Partial API failure (whisper fails) preserves existing dm count instead of wiping badge to 0
+  failWhisper = true
+  Object.defineProperty(tabHome.document, 'hidden', { configurable: true, value: false })
+  tabHome.document.dispatchEvent(new tabHome.window.Event('visibilitychange'))
+  await tick(40)
+  assert.equal(msgBadge(homeRoot), '3', 'Single API failure must preserve previous dm count rather than resetting to 0')
+  failWhisper = false
+
+  // Message center tab: clicking a conversation refreshes unread after debounce and clears all tabs
+  const tabMsg = await createFixture(t, {
+    url: 'https://message.bilibili.com/#/whisper',
+    cookie: 'DedeUserID=42',
+    sharedLocal,
+    apiResponses: {
+      '/x/web-interface/nav': baseNav,
+      '/x/msgfeed/unread': { code: 0, data: { ...serverFeed } },
+      '/session_svr/single_unread': { code: 0, data: { ...serverWhisper } },
+    },
+  })
+  attachDynamicMessageApi(tabMsg)
+  Object.defineProperty(tabMsg.document, 'hidden', { configurable: true, value: false })
+  const msgRoot = tabMsg.document.getElementById('bewly-header-v3-host').shadowRoot
+  assert.equal(msgBadge(msgRoot), '3')
+
+  // User switches route inside message.bilibili.com (#/whisper -> #/reply) -> server updates count 3 -> 1
+  serverWhisper = { follow_unread: 1, unfollow_unread: 0 }
+  tabMsg.window.dispatchEvent(new tabMsg.window.HashChangeEvent('hashchange'))
+  await tick(900)
+  assert.equal(msgBadge(msgRoot), '1', 'Message page hashchange should refresh unread count')
+  assert.equal(msgBadge(homeRoot), '1', 'Updated message badge on message.bilibili.com should sync to home tab')
+
+  // User clicks a conversation inside message.bilibili.com -> server marks whisper read
+  serverWhisper = { follow_unread: 0, unfollow_unread: 0 }
+  const sessionItem = tabMsg.document.createElement('div')
+  sessionItem.className = 'list-item'
+  tabMsg.document.body.append(sessionItem)
+  sessionItem.click()
+  await tick(900)
+  assert.equal(msgBadge(msgRoot), null, 'Message page interaction should refresh and clear badge')
+  assert.equal(msgBadge(homeRoot), null, 'Cleared message badge on message.bilibili.com should sync to home tab')
+  assert.equal(msgBadge(dynRoot), null, 'Cleared message badge on message.bilibili.com should sync to dynamic tab')
+})
+
+test('messages unread guards against stale in-flight responses and shows login prompt when signed out', async t => {
+  const sharedLocal = { values: {}, tabs: new Set() }
+  const baseNav = { code: 0, data: { isLogin: true, mid: 42, uname: 'Carleo', face: '' } }
+  let releaseSlowMsg
+  const slowMsgGate = new Promise(resolve => { releaseSlowMsg = resolve })
+
+  const tabA = await createFixture(t, {
+    url: 'https://www.bilibili.com/',
+    cookie: 'DedeUserID=42',
+    sharedLocal,
+    apiResponses: {
+      '/x/web-interface/nav': baseNav,
+      '/x/msgfeed/unread': { code: 0, data: { reply: 3, at: 0, like: 0, sys_msg: 0 } },
+    },
+  })
+  const tabB = await createFixture(t, {
+    url: 'https://www.bilibili.com/video/BV1test',
+    cookie: 'DedeUserID=42',
+    sharedLocal,
+    apiResponses: {
+      '/x/web-interface/nav': baseNav,
+      '/x/msgfeed/unread': { code: 0, data: { reply: 3, at: 0, like: 0, sys_msg: 0 } },
+    },
+  })
+
+  // Tab A starts a slow message unread request returning stale reply=3
+  const origFetchA = tabA.window.fetch
+  tabA.window.fetch = async (url, init) => {
+    const s = String(url)
+    if (s.includes('/x/msgfeed/unread')) {
+      await slowMsgGate
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: { reply: 3, at: 0, like: 0, sys_msg: 0 } }) }
+    }
+    return origFetchA(url, init)
+  }
+
+  const rootA = tabA.document.getElementById('bewly-header-v3-host').shadowRoot
+  const rootB = tabB.document.getElementById('bewly-header-v3-host').shadowRoot
+  rootA.querySelector('[aria-label="消息"]').dispatchEvent(new tabA.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  await tick(15)
+
+  // Meanwhile Tab B updates message unread to 0 via storage
+  tabB.window.fetch = async url => {
+    if (String(url).includes('/x/msgfeed/unread')) {
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: { reply: 0, at: 0, like: 0, sys_msg: 0 } }) }
+    }
+    return { ok: true, status: 200, json: async () => ({ code: 0, data: {} }) }
+  }
+  rootB.querySelector('[aria-label="消息"]').dispatchEvent(new tabB.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  await tick(30)
+  assert.equal(rootA.querySelector('[aria-label="消息"] .bh-badge'), null)
+  assert.equal(rootB.querySelector('[aria-label="消息"] .bh-badge'), null)
+
+  // Now Tab A's stale in-flight response resolves with reply=3 -> must NOT restore red dot
+  releaseSlowMsg()
+  await tick(30)
+  assert.equal(rootA.querySelector('[aria-label="消息"] .bh-badge'), null, 'Stale in-flight message response must not restore cleared badge')
+
+  // Logged-out messages popover shows login prompt instead of menu links
+  const loggedOut = await createFixture(t, {
+    url: 'https://www.bilibili.com/',
+    apiResponses: { '/x/web-interface/nav': { code: 0, data: { isLogin: false } } },
+  })
+  const loggedOutRoot = loggedOut.document.getElementById('bewly-header-v3-host').shadowRoot
+  loggedOutRoot.querySelector('[aria-label="消息"]').dispatchEvent(new loggedOut.window.KeyboardEvent('keydown', { key: 'ArrowDown' }))
+  await tick(30)
+  assert.ok(loggedOutRoot.querySelector('.bh-messages-panel .bh-login-cta'), 'Logged-out messages panel should render login CTA')
+  assert.equal(loggedOutRoot.querySelector('.bh-messages-panel .bh-menu-row'), null, 'Logged-out messages panel should not render message links')
 })

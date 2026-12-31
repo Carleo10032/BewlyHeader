@@ -27,6 +27,7 @@ const emit = defineEmits([
   'change-dynamics-tab',
   'select-fav-folder',
   'remove-watchlater',
+  'click-message-link',
 ])
 
 const historyFilter = ref('')
@@ -139,18 +140,25 @@ const favPlayAllUrl = computed(() =>
 
   <!-- 消息 -->
   <div v-else-if="panel === 'messages'" class="bh-panel bh-messages-panel">
-    <a
-      v-for="item in MESSAGE_LINKS"
-      :key="item.key"
-      class="bh-menu-row"
-      :href="item.href"
-      :target="target"
-    >
-      <span>{{ item.label }}</span>
-      <span v-if="unread[item.key] > 0" class="bh-row-badge">
-        {{ unread[item.key] > 99 ? '99+' : unread[item.key] }}
-      </span>
-    </a>
+    <div v-if="!user.isLogin" class="bh-state-box">
+      <div>登录后查看消息提醒与私信</div>
+      <a class="bh-login-cta" href="https://passport.bilibili.com/login">立即登录</a>
+    </div>
+    <template v-else>
+      <a
+        v-for="item in MESSAGE_LINKS"
+        :key="item.key"
+        class="bh-menu-row"
+        :href="item.href"
+        :target="target"
+        @click="emit('click-message-link', item, $event)"
+      >
+        <span>{{ item.label }}</span>
+        <span v-if="unread[item.key] > 0" class="bh-row-badge">
+          {{ unread[item.key] > 99 ? '99+' : unread[item.key] }}
+        </span>
+      </a>
+    </template>
   </div>
 
   <!-- 动态 -->

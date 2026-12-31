@@ -18,7 +18,10 @@ export const DYNAMICS_TAB_STORAGE_KEY = 'bewly_dynamics_tab'
 const USER_CACHE_KEY = 'bewly_user_cache'
 const DYNAMIC_BASELINE_PREFIX = 'bewly_dyn_baseline_'
 const DYNAMIC_UNREAD_PREFIX = 'bewly_dyn_unread_'
+const MESSAGE_UNREAD_PREFIX = 'bewly_msg_unread_'
+const MESSAGE_UNREAD_KEYS = ['reply', 'at', 'like', 'sys', 'dm']
 const MAX_SEARCH_HISTORY = 20
+const toCount = v => Math.max(0, Math.floor(Number(v ?? 0) || 0))
 const DYNAMIC_FEED_FEATURES =
   'itemOpusStyle,listOnlyfans,opusBigCover,onlyfansVote,forwardListHidden,decorationCard,commentsNewVersion,onlyfansAssetsV2,ugcDelete,onlyfansQaCard'
 
@@ -129,6 +132,39 @@ export function dynamicUnreadKey(mid) {
   return `${DYNAMIC_UNREAD_PREFIX}${mid}`
 }
 
+export function messageUnreadKey(mid) {
+  return `${MESSAGE_UNREAD_PREFIX}${mid}`
+}
+
+export function normalizeMessageUnread(raw) {
+  const counts = {}
+  let messagesTotal = 0
+  for (const key of MESSAGE_UNREAD_KEYS) {
+    counts[key] = toCount(raw?.[key])
+    messagesTotal += counts[key]
+  }
+  return { ...counts, messagesTotal }
+}
+
+async function getSavedMessageUnread(mid) {
+  if (!mid) return null
+  const stored = await readLocalStorage(messageUnreadKey(mid), null)
+  if (!stored || typeof stored !== 'object') return null
+  return { ...normalizeMessageUnread(stored), updatedAt: toCount(stored.updatedAt) }
+}
+
+export async function saveMessageUnread(mid, counts, { forceWrite = false } = {}) {
+  if (!mid || !counts || typeof counts !== 'object') return null
+  const next = normalizeMessageUnread(counts)
+  const existing = await getSavedMessageUnread(mid)
+  if (!forceWrite && existing && MESSAGE_UNREAD_KEYS.every(key => existing[key] === next[key])) {
+    return existing
+  }
+  const record = { ...next, updatedAt: Math.max(Date.now(), (existing?.updatedAt || 0) + 1) }
+  await writeLocalStorage(messageUnreadKey(mid), record)
+  return record
+}
+
 function getCookieDynamicBaseline(mid) {
   if (!mid || typeof document === 'undefined') return ''
   const re = new RegExp(`(?:^|;\\s*)bp_t_offset_${mid}=([^;]+)`, 'g')
@@ -158,7 +194,7 @@ export async function getDynamicBaseline(mid) {
   const localVal = typeof stored === 'string' ? stored.trim() : ''
   const cookieVal = getCookieDynamicBaseline(mid)
   if (cookieVal && (!localVal || compareNumericId(cookieVal, localVal) > 0)) {
-    clearApiCache('unread')
+    clearApiCache('unread:dynamics')
     await writeLocalStorage(dynamicBaselineKey(mid), cookieVal).catch(() => {})
     return cookieVal
   }
@@ -379,11 +415,73 @@ export async function fetchNavStat(force = false) {
   })
 }
 
-export async function fetchUnreadCounts(force = false, mid = 0) {
-  const key = 'unread'
+function isApiSuccess(settled) {
+  const payload = settled?.status === 'fulfilled' ? settled.value : null
+  return Boolean(
+    payload &&
+      typeof payload === 'object' &&
+      !(typeof payload.code === 'number' && payload.code !== 0) &&
+      payload.data &&
+      typeof payload.data === 'object',
+  )
+}
+
+export async function fetchMessageUnread(force = false, mid = 0, fallback = null) {
+  const key = 'unread:messages'
   if (!force) {
     const cached = readCache(key, CACHE_TTL.unread)
     if (cached) return cached
+  }
+  const uid = mid || getCookieUid()
+  const beforeSaved = uid ? await getSavedMessageUnread(uid) : null
+  const baseUpdatedAt = beforeSaved?.updatedAt || 0
+
+  const [msgFeed, whisper] = await Promise.allSettled([
+    requestJson('https://api.bilibili.com/x/msgfeed/unread', { cache: 'no-store' }),
+    requestJson(
+      'https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread?build=0&mobi_app=web',
+      { cache: 'no-store' },
+    ),
+  ])
+
+  const feedOk = isApiSuccess(msgFeed)
+  const whisperOk = isApiSuccess(whisper)
+  if (!feedOk && !whisperOk) throw new Error('Message unread request failed')
+
+  // 请求飞行期间若其他标签页已写入更新的消息未读快照，丢弃旧响应避免红点回滚
+  if (uid) {
+    const latestSaved = await getSavedMessageUnread(uid)
+    if (latestSaved && latestSaved.updatedAt > baseUpdatedAt) {
+      return writeCache(key, normalizeMessageUnread(latestSaved))
+    }
+  }
+
+  const feedData = feedOk ? msgFeed.value.data : {}
+  const whisperData = whisperOk ? whisper.value.data : {}
+  const prev = fallback || beforeSaved || {}
+
+  const result = normalizeMessageUnread({
+    reply: feedOk ? feedData.reply : prev.reply,
+    at: feedOk ? feedData.at : prev.at,
+    like: feedOk ? feedData.like : prev.like,
+    sys: feedOk ? feedData.sys_msg : prev.sys,
+    dm: whisperOk
+      ? toCount(whisperData.follow_unread) + toCount(whisperData.unfollow_unread)
+      : prev.dm,
+  })
+
+  if (feedOk && whisperOk) {
+    if (uid) saveMessageUnread(uid, result).catch(() => {})
+    return writeCache(key, result)
+  }
+  return result
+}
+
+export async function fetchDynamicsUnread(force = false, mid = 0) {
+  const key = 'unread:dynamics'
+  if (!force) {
+    const cached = readCache(key, CACHE_TTL.unread)
+    if (cached !== null) return cached
   }
   const uid = mid || getCookieUid()
   const baseline = await getDynamicBaseline(uid)
@@ -391,20 +489,16 @@ export async function fetchUnreadCounts(force = false, mid = 0) {
     ? `https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all/update?type=all&update_baseline=${encodeURIComponent(baseline)}`
     : buildDynamicsFeedUrl('all')
 
-  const [msgFeed, whisper, dynamicUpdate] = await Promise.allSettled([
-    requestJson('https://api.bilibili.com/x/msgfeed/unread'),
-    requestJson('https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread?build=0&mobi_app=web'),
-    requestJson(dynUrl, { cache: 'no-store' }),
-  ])
-
-  const feedData = msgFeed.status === 'fulfilled' ? msgFeed.value?.data || {} : {}
-  const whisperData = whisper.status === 'fulfilled' ? whisper.value?.data || {} : {}
-  const dynData = dynamicUpdate.status === 'fulfilled' ? dynamicUpdate.value?.data || {} : {}
+  const json = await requestJson(dynUrl, { cache: 'no-store' })
+  if (typeof json?.code === 'number' && json.code !== 0) {
+    throw new Error(json.message || `Dynamics unread API error ${json.code}`)
+  }
+  const dynData = json?.data || {}
 
   // 首次尚未建立基线时，记录当前最新动态 ID 作为初始基线，避免永久显示旧动态红点
   let dynamicsTotal = 0
   if (baseline) {
-    dynamicsTotal = Number(dynData.update_num ?? 0)
+    dynamicsTotal = toCount(dynData.update_num)
     // 请求飞行期间若其他标签页已推进已读基线，避免旧响应把红点重新写回
     if (dynamicsTotal > 0 && uid) {
       const latestBaseline = await getDynamicBaseline(uid)
@@ -417,28 +511,13 @@ export async function fetchUnreadCounts(force = false, mid = 0) {
     if (initBaseline) saveDynamicBaseline(uid, initBaseline).catch(() => {})
   }
 
-  const reply = Number(feedData.reply ?? 0)
-  const at = Number(feedData.at ?? 0)
-  const like = Number(feedData.like ?? 0)
-  const sys = Number(feedData.sys_msg ?? 0)
-  const dm = Number(whisperData.follow_unread ?? 0) + Number(whisperData.unfollow_unread ?? 0)
-  const messagesTotal = reply + at + like + sys + dm
-
-  return writeCache(key, {
-    reply,
-    at,
-    like,
-    sys,
-    dm,
-    messagesTotal,
-    dynamicsTotal,
-  })
+  return writeCache(key, dynamicsTotal)
 }
 
 export async function markDynamicsRead(mid, latestBaseline = '') {
   const uid = mid || getCookieUid()
   if (!uid) return
-  clearApiCache('unread')
+  clearApiCache('unread:dynamics')
   if (latestBaseline) {
     await saveDynamicBaseline(uid, latestBaseline, 0)
     return

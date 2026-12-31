@@ -13,25 +13,29 @@ import {
   dynamicBaselineKey,
   dynamicUnreadKey,
   fetchDynamics,
+  fetchDynamicsUnread,
   fetchDynamicsUpdateCount,
   fetchFavoriteFolders,
   fetchFavoriteItems,
   fetchHistory,
   fetchLiveFollowing,
+  fetchMessageUnread,
   fetchNavStat,
   fetchNavUser,
-  fetchUnreadCounts,
   fetchWatchLater,
   getCachedNavUser,
   getCookieUid,
   getDynamicBaseline,
   getSavedDynamicsTab,
   markDynamicsRead,
+  messageUnreadKey,
   normalizeDynamicsTab,
+  normalizeMessageUnread,
   pickLatestDynamicBaseline,
   removeWatchLater,
   saveDynamicBaseline,
   saveDynamicsTab,
+  saveMessageUnread,
 } from '../api.js'
 
 const props = defineProps({
@@ -43,6 +47,11 @@ const OPEN_DELAY_MS = 200
 const CLOSE_DELAY_MS = 200
 const SWITCH_DELAY_MS = 130
 const UNREAD_POLL_INTERVAL_MS = 60_000
+const MESSAGE_PAGE_INIT_SYNC_DELAY_MS = 1200
+const MESSAGE_PAGE_SYNC_DELAY_MS = 800
+const MESSAGE_CLICK_RECHECK_DELAY_MS = 2000
+const MESSAGE_OPTIMISTIC_CLEAR_KEYS = new Set(['reply', 'at', 'like', 'sys'])
+const FORCE_REFRESH_PANELS = new Set(['dynamics', 'messages'])
 
 const headerRef = ref(null)
 const activePanel = ref(null)
@@ -108,6 +117,8 @@ let openTimer = null
 let closeTimer = null
 let idleTimer = null
 let unreadPollTimer = null
+let messageRefreshTimer = null
+let messageSyncSeq = 0
 
 const hiddenSet = computed(() => new Set(props.state.settings.hiddenItems || []))
 
@@ -216,7 +227,7 @@ function openPanelImmediate(id) {
   cancelClose()
   if (activePanel.value === id) return
   setActivePanel(id)
-  loadPanelData(id, id === 'dynamics')
+  loadPanelData(id, FORCE_REFRESH_PANELS.has(id))
 }
 
 function scheduleOpen(id) {
@@ -252,15 +263,52 @@ function onDynamicsRead() {
   }
 }
 
-async function refreshUnread(force = false) {
+function applyMessageUnread(counts) {
+  Object.assign(unread, normalizeMessageUnread(counts))
+}
+
+async function refreshMessageUnread(force = false) {
   if (!user.isLogin || !user.mid) return
+  const seq = ++messageSyncSeq
   try {
-    const counts = await fetchUnreadCounts(force, user.mid)
-    Object.assign(unread, counts)
-    if (props.state.site.isDynamic) unread.dynamicsTotal = 0
+    const counts = await fetchMessageUnread(force, user.mid, unread)
+    if (seq !== messageSyncSeq) return
+    applyMessageUnread(counts)
+  } catch {
+    // 静默忽略网络错误，保留当前未读数
+  }
+}
+
+async function refreshDynamicsUnread(force = false) {
+  if (!user.isLogin || !user.mid) return
+  if (props.state.site.isDynamic) {
+    unread.dynamicsTotal = 0
+    return
+  }
+  try {
+    const count = await fetchDynamicsUnread(force, user.mid)
+    unread.dynamicsTotal = props.state.site.isDynamic ? 0 : count
   } catch {
     // 静默忽略网络错误
   }
+}
+
+async function refreshUnread(force = false) {
+  if (!user.isLogin || !user.mid) return
+  await Promise.all([
+    refreshMessageUnread(force),
+    refreshDynamicsUnread(force),
+  ])
+}
+
+function scheduleMessageRefresh(delayMs = MESSAGE_PAGE_SYNC_DELAY_MS) {
+  clearTimeout(messageRefreshTimer)
+  messageRefreshTimer = setTimeout(() => {
+    messageRefreshTimer = null
+    if (!document.hidden && user.isLogin && user.mid) {
+      refreshMessageUnread(true)
+    }
+  }, delayMs)
 }
 
 function startUnreadPolling() {
@@ -282,15 +330,18 @@ function syncDynamicPageRead() {
 
 function onDocumentVisibilityChange() {
   if (document.hidden) return
+  const uid = user.mid || getCookieUid()
+  if (uid && user.isLogin) {
+    refreshMessageUnread(true)
+  }
   if (props.state.site.isDynamic) {
     syncDynamicPageRead()
     return
   }
-  const uid = user.mid || getCookieUid()
   if (uid) {
     // 若 B 站原生动态页已推进 bp_t_offset cookie，切回前台时立即同步到 storage 并重检未读数
     getDynamicBaseline(uid)
-      .then(() => refreshUnread(false))
+      .then(() => refreshDynamicsUnread(false))
       .catch(() => {})
   }
 }
@@ -301,13 +352,50 @@ function onDynamicPageClick(event) {
   }
 }
 
+function onMessagePageRouteChange() {
+  if (!props.state.site.isMessage || !user.isLogin) return
+  scheduleMessageRefresh(MESSAGE_PAGE_SYNC_DELAY_MS)
+}
+
+function onMessagePageClick(event) {
+  if (!props.state.site.isMessage || !user.isLogin || unread.messagesTotal <= 0) return
+  const target = event.target
+  if (!target || target.id === 'bewly-header-v3-host') return
+  if (target.closest?.('input, textarea, [contenteditable="true"]')) return
+  scheduleMessageRefresh(MESSAGE_PAGE_SYNC_DELAY_MS)
+}
+
+function onMessageLinkClick(item, event) {
+  if (!item?.key || !user.isLogin) return
+  const uid = user.mid || getCookieUid()
+  if (!uid) return
+  const isPlainLeftClick =
+    !event ||
+    (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
+  if (
+    isPlainLeftClick &&
+    MESSAGE_OPTIMISTIC_CLEAR_KEYS.has(item.key) &&
+    unread[item.key] > 0
+  ) {
+    messageSyncSeq += 1
+    clearApiCache('unread:messages')
+    const next = normalizeMessageUnread({ ...unread, [item.key]: 0 })
+    applyMessageUnread(next)
+    saveMessageUnread(uid, next, { forceWrite: true }).catch(() => {})
+    if (linkTarget.value === '_blank') {
+      scheduleMessageRefresh(MESSAGE_CLICK_RECHECK_DELAY_MS)
+    }
+  }
+}
+
 function onLocalStorageChange(changes, area) {
   if (area !== 'local') return
   const uid = user.mid || getCookieUid()
   const baseKey = uid ? dynamicBaselineKey(uid) : ''
   const unreadKey = uid ? dynamicUnreadKey(uid) : ''
+  const msgUnreadKey = uid ? messageUnreadKey(uid) : ''
   if (uid && (changes[baseKey] || changes[unreadKey])) {
-    clearApiCache('unread')
+    clearApiCache('unread:dynamics')
     if (changes[unreadKey]) {
       unread.dynamicsTotal = props.state.site.isDynamic
         ? 0
@@ -315,6 +403,11 @@ function onLocalStorageChange(changes, area) {
     } else if (changes[baseKey]) {
       unread.dynamicsTotal = 0
     }
+  }
+  if (uid && changes[msgUnreadKey]?.newValue) {
+    messageSyncSeq += 1
+    clearApiCache('unread:messages')
+    applyMessageUnread(changes[msgUnreadKey].newValue)
   }
   if (changes[DYNAMICS_TAB_STORAGE_KEY]) {
     dynamicsTabLocked = true
@@ -345,7 +438,7 @@ async function hydrateCachedUser() {
       Object.assign(user, cached)
       authResolving.value = false
       if (!wasLoggedIn && user.isLogin && activePanel.value) {
-        loadPanelData(activePanel.value, activePanel.value === 'dynamics')
+        loadPanelData(activePanel.value, FORCE_REFRESH_PANELS.has(activePanel.value))
       }
     }
   } catch {
@@ -361,13 +454,16 @@ async function loadInitialUser() {
     authResolving.value = false
     if (info.isLogin) {
       if (!wasLoggedIn && activePanel.value) {
-        loadPanelData(activePanel.value, activePanel.value === 'dynamics')
+        loadPanelData(activePanel.value, FORCE_REFRESH_PANELS.has(activePanel.value))
       }
       if (props.state.site.isDynamic) {
         unread.dynamicsTotal = 0
         await markDynamicsRead(info.mid)
       }
       await refreshUnread(false)
+      if (props.state.site.isMessage && unread.messagesTotal > 0) {
+        scheduleMessageRefresh(MESSAGE_PAGE_INIT_SYNC_DELAY_MS)
+      }
       startUnreadPolling()
     }
   } catch {
@@ -379,7 +475,7 @@ async function loadPanelData(panel, force = false) {
   if (!panel || panel === 'categories' || panel === 'upload') return
   if (panel === 'messages') {
     if (!user.isLogin) return
-    await refreshUnread(force)
+    await refreshMessageUnread(force)
     return
   }
   if (panel === 'userInfo') {
@@ -401,7 +497,7 @@ async function loadPanelData(panel, force = false) {
     const tab = dynamicsTab.value
     if (tab === 'all') {
       unread.dynamicsTotal = 0
-      clearApiCache('unread')
+      clearApiCache('unread:dynamics')
     }
     try {
       const result = await fetchDynamics(tab, force)
@@ -409,7 +505,7 @@ async function loadPanelData(panel, force = false) {
         dynamicsByTab[tab] = result.items || []
         const uid = user.mid || getCookieUid()
         if (uid) {
-          clearApiCache('unread')
+          clearApiCache('unread:dynamics')
           if (tab === 'all') {
             unread.dynamicsTotal = 0
             saveDynamicBaseline(uid, result.baseline || '', 0).catch(() => {})
@@ -576,6 +672,11 @@ onMounted(() => {
   if (props.state.site.isDynamic) {
     document.addEventListener('click', onDynamicPageClick, true)
   }
+  if (props.state.site.isMessage) {
+    window.addEventListener('hashchange', onMessagePageRouteChange)
+    window.addEventListener('popstate', onMessagePageRouteChange)
+    document.addEventListener('click', onMessagePageClick, true)
+  }
   if (typeof requestIdleCallback === 'function') {
     idleTimer = requestIdleCallback(() => loadInitialUser())
   } else {
@@ -588,10 +689,15 @@ onBeforeUnmount(() => {
   cancelClose()
   clearInterval(unreadPollTimer)
   unreadPollTimer = null
+  clearTimeout(messageRefreshTimer)
+  messageRefreshTimer = null
   window.removeEventListener('resize', clampOpenPanel)
+  window.removeEventListener('hashchange', onMessagePageRouteChange)
+  window.removeEventListener('popstate', onMessagePageRouteChange)
   document.removeEventListener('keydown', onKeydown)
   document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
   document.removeEventListener('click', onDynamicPageClick, true)
+  document.removeEventListener('click', onMessagePageClick, true)
   if (chrome.runtime?.id) {
     chrome.storage?.onChanged?.removeListener?.(onLocalStorageChange)
   }
@@ -733,6 +839,7 @@ onBeforeUnmount(() => {
               @change-dynamics-tab="onChangeDynamicsTab"
               @select-fav-folder="onSelectFavFolder"
               @remove-watchlater="onRemoveWatchLater"
+              @click-message-link="onMessageLinkClick"
             />
           </Transition>
         </div>
